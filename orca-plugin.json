@@ -1,0 +1,63 @@
+{
+  "manifestVersion": 2,
+  "id": "warmup",
+  "name": "Warmup",
+  "version": "0.1.0",
+  "description": "Check your local Codex and Claude Code profiles.",
+  "engines": { "orca": ">=1.4.248" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "capabilities": [{ "kind": "settings:own" }, { "kind": "storage:own" }],
+  "contributes": {
+    "commands": [{ "id": "warmup.check", "title": "Warmup: Check readiness" }],
+    "panels": [
+      {
+        "id": "warmup",
+        "title": "Warmup",
+        "icon": "activity",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "settings": [
+      {
+        "key": "codexProfile",
+        "type": "string",
+        "title": "Codex profile directory",
+        "description": "Absolute Windows path to the CODEX_HOME you want to check.",
+        "default": ""
+      },
+      {
+        "key": "codexExecutable",
+        "type": "string",
+        "title": "Codex executable",
+        "description": "Absolute path to codex.exe. Leave blank to find it on PATH.",
+        "default": ""
+      },
+      {
+        "key": "claudeProfile",
+        "type": "string",
+        "title": "Claude Code profile directory",
+        "description": "Absolute Windows path to the CLAUDE_CONFIG_DIR you want to check.",
+        "default": ""
+      },
+      {
+        "key": "claudeExecutable",
+        "type": "string",
+        "title": "Claude Code executable",
+        "description": "Absolute path to claude.exe. Leave blank to find it on PATH or in the native install directory.",
+        "default": ""
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "readiness",
+        "text": "Warmup",
+        "icon": "activity",
+        "tooltip": "Check Codex and Claude Code readiness",
+        "command": "warmup.check"
+      }
+    ]
+  }
+}

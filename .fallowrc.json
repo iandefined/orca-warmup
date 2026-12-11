@@ -1,0 +1,68 @@
+{
+  "$schema": "https://fallow.tools/schema.json",
+  "minimumVersion": "3.48.0",
+  "supportEntry": [
+    "src/panel.check.ts",
+    "src/platform/orca/protocol.ts",
+    "src/**/__tests__/*.unit.ts",
+    "src/**/*.test.ts",
+    "src/**/*.test.tsx"
+  ],
+  "ignoreDependencies": ["orca"],
+  "ignoreBinaries": ["fallow@3.48.0", "orca"],
+  "boundaries": {
+    "zones": [
+      { "name": "worker-entry", "patterns": ["src/worker.ts", "src/worker.test.ts"] },
+      { "name": "panel-entry", "patterns": ["src/panel.tsx", "src/panel.check.ts", "src/panel.test.tsx"] },
+      {
+        "name": "readiness",
+        "patterns": ["src/features/readiness/**"],
+        "publicFiles": ["src/features/readiness/index.ts"]
+      },
+      {
+        "name": "panel-ui",
+        "patterns": ["src/ui/readiness/**"],
+        "publicFiles": ["src/ui/readiness/index.ts"]
+      },
+      {
+        "name": "codex",
+        "patterns": ["src/providers/codex/**"],
+        "publicFiles": ["src/providers/codex/index.ts"]
+      },
+      {
+        "name": "claude",
+        "patterns": ["src/providers/claude/**"],
+        "publicFiles": ["src/providers/claude/index.ts"]
+      },
+      { "name": "provider-contract", "patterns": ["src/providers/types.ts"] },
+      { "name": "provider-cli", "patterns": ["src/providers/cli.ts"] },
+      {
+        "name": "process",
+        "patterns": ["src/platform/process/**"],
+        "publicFiles": ["src/platform/process/index.ts"]
+      },
+      { "name": "orca-worker", "patterns": ["src/platform/orca/worker.ts"] },
+      { "name": "orca-panel", "patterns": ["src/platform/orca/panel.ts"] },
+      { "name": "orca-protocol", "patterns": ["src/platform/orca/protocol.ts"] },
+      { "name": "readiness-contract", "patterns": ["src/contracts/readiness.ts"] },
+      { "name": "json", "patterns": ["src/contracts/json.ts"] }
+    ],
+    "rules": [
+      { "from": "worker-entry", "allow": ["readiness", "orca-worker", "codex", "claude"] },
+      { "from": "panel-entry", "allow": ["panel-ui", "readiness-contract"] },
+      { "from": "readiness", "allow": ["provider-contract", "readiness-contract", "json"] },
+      { "from": "panel-ui", "allow": ["orca-panel", "readiness-contract", "provider-contract"] },
+      { "from": "codex", "allow": ["provider-contract", "provider-cli", "process", "json"] },
+      { "from": "claude", "allow": ["provider-contract", "provider-cli", "process", "json"] },
+      { "from": "provider-contract", "allow": [] },
+      { "from": "provider-cli", "allow": ["provider-contract", "process"] },
+      { "from": "process", "allow": [] },
+      { "from": "orca-worker", "allow": ["provider-contract", "readiness-contract"], "allowTypeOnly": ["readiness"] },
+      { "from": "orca-panel", "allow": ["readiness-contract", "provider-contract"] },
+      { "from": "orca-protocol", "allowTypeOnly": ["readiness-contract"] },
+      { "from": "readiness-contract", "allow": ["provider-contract", "json"] },
+      { "from": "json", "allow": [] }
+    ],
+    "coverage": { "requireAllFiles": true, "allowUnmatched": ["vite.config.ts"] }
+  }
+}
