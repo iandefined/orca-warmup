@@ -15,7 +15,7 @@ orca plugin install iandefined/orca-warmup --json
 
 Review the permissions, then rerun the approval command Orca prints. With a workspace open, click the Warmup bolt in the bottom status bar. You can also run **Warmup: Show provider usage and status** from the command palette.
 
-## Use Warmup
+## Usage
 
 Sign in through the native Codex or Claude Code CLI as usual. Warmup uses the default profiles (`~/.codex` and `~/.claude`) and shows providers with a detected sign-in.
 
@@ -25,7 +25,7 @@ Sign in through the native Codex or Claude Code CLI as usual. Warmup uses the de
 
 If Warmup flags a changed Codex sign-in, verify your account in Codex, then run **Warmup: Confirm Codex sign-in** from the command palette.
 
-## Update or remove
+## Updating or Removing
 
 - Update with `orca plugin update iandefined.warmup --json`.
 - Pause checks by disabling Warmup in **Settings → Plugins**.
@@ -34,14 +34,14 @@ If Warmup flags a changed Codex sign-in, verify your account in Codex, then run 
 > [!TIP]
 > Switching from the old ZIP? Remove that copy with `orca plugin uninstall local.warmup --json`. Set any custom preferences again after installing from Git.
 
-## Access and privacy
+## Privacy
 
 > [!NOTE]
 > Warmup runs a trusted worker with your user account’s permissions to launch the local CLIs. Checks send no prompts. The CLIs may contact their own services and update local profile files.
 
 Warmup requests `settings:own` for provider preferences and `storage:own` for opaque Codex sign-in fingerprints. Usage stays in memory.
 
-## Contribute
+## Development
 
 Build from the source checkout on Windows with the .NET Framework C# compiler, the Orca CLI, and [Vite+](https://www.viteplus.dev/guide/).
 
@@ -64,4 +64,4 @@ vp run validate:orca
 
 ## License
 
-Warmup is [MIT licensed](LICENSE). Releases include notices for [Orca’s Codex mark](assets/orca-license.txt), [Lucide icons](assets/lucide-license.txt), and [Zod](https://github.com/colinhacks/zod/blob/main/LICENSE).
+[MIT License](LICENSE)
