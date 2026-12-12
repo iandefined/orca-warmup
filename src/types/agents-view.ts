@@ -10,6 +10,8 @@ const agentViewSchema = z.object({
 });
 
 export const agentsViewSchema = z.object({ codex: agentViewSchema, claude: agentViewSchema });
+export const manualCheckSchema = z.object({ hasVisibleProvider: z.boolean() });
 
 export type AgentView = z.infer<typeof agentViewSchema>;
 export type AgentsView = z.infer<typeof agentsViewSchema>;
+export type ManualCheckResult = z.infer<typeof manualCheckSchema>;

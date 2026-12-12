@@ -1,7 +1,7 @@
 import type { OrcaFrameApi } from "orca/frame";
 
 import { intervalSetting, warmUpInterval } from "@/constants/preferences";
-import { type AgentView, type AgentsView, agentsViewSchema } from "@/types/agents-view";
+import { type AgentView, type AgentsView, agentsViewSchema, manualCheckSchema } from "@/types/agents-view";
 import { warmUpIntervalSchema } from "@/types/preferences";
 
 function createCard(template: HTMLTemplateElement, name: string, id: "codex" | "claude") {
@@ -56,6 +56,7 @@ export function mountAgents(api: OrcaFrameApi, document: Document): void {
   const error = element<HTMLElement>(document, "#message");
   const loadError = element<HTMLElement>(document, "#load-error");
   const check = element<HTMLButtonElement>(document, "#check");
+  const checkStatus = element<HTMLElement>(document, "#check-status");
   const settings = element<HTMLFormElement>(document, "#settings");
   const interval = element<HTMLInputElement>(settings, "#interval");
   interval.min = String(warmUpInterval.minimum);
@@ -97,6 +98,7 @@ export function mountAgents(api: OrcaFrameApi, document: Document): void {
     loadError.hidden = true;
     codex.render(next.codex);
     claude.render(next.claude);
+    if (next.codex.visible || next.claude.visible) checkStatus.hidden = true;
     syncSwitches();
     updateCheckButton();
   }
@@ -159,10 +161,12 @@ export function mountAgents(api: OrcaFrameApi, document: Document): void {
 
   check.addEventListener("click", async () => {
     checking = true;
+    checkStatus.hidden = true;
     updateCheckButton();
     showError("");
     try {
-      await api.plugin.request("warmup.check");
+      const result = manualCheckSchema.parse(await api.plugin.request("warmup.check"));
+      checkStatus.hidden = result.hasVisibleProvider || view?.codex.visible === true || view?.claude.visible === true;
     } catch {
       showError("Could not check provider readiness.");
     } finally {

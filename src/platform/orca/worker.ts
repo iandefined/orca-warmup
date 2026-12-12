@@ -109,7 +109,8 @@ export function createOrcaReadinessHost(orca: OrcaWorkerApi) {
     );
     const panelCheck = orca.panels.handle("warmup.check", async (_input, { signal }) => {
       if (!signal.aborted) await readiness.checkBoth();
-      return null;
+      const { codex, claude } = formatAgents(readiness.read());
+      return { hasVisibleProvider: codex.visible || claude.visible };
     });
     const setProvider = orca.panels.handle("warmup.setProvider", async (input, { signal }) => {
       const preference = providerPreferenceSchema.safeParse(input);

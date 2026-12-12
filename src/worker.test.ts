@@ -49,7 +49,9 @@ void test("starts enabled providers automatically and skips disabled providers",
       assert.equal(before.codex.visible, false);
       assert.equal(before.claude.label, "Profile unavailable");
       assert.equal(await worker.request("warmup.claudeAccess", undefined, { panel: "agents" }), false);
-      await worker.request("warmup.check", undefined, { panel: "agents" });
+      assert.deepEqual(await worker.request("warmup.check", undefined, { panel: "agents" }), {
+        hasVisibleProvider: false
+      });
       assert.ok(
         worker.logs.some((line) => {
           return line.includes('"provider":"claude"') && line.includes('"trigger":"manual"');

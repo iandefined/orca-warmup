@@ -364,6 +364,12 @@ input:focus-visible {
   font-size: 13px;
 }
 
+#check-status {
+  margin-top: 12px;
+  color: var(--muted-ink);
+  font-size: 13px;
+}
+
 @container (min-width: 440px) {
   .provider {
     grid-template-columns: auto minmax(115px, 0.9fr) minmax(0, 1.65fr);
