@@ -4,6 +4,7 @@ import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 
+import { isWindows } from "std-env";
 import { expect, test, vi } from "vite-plus/test";
 
 import { runProcess } from "@/platform/process";
@@ -126,9 +127,9 @@ test("times out a process that does not exit", async () => {
   expect(result).toEqual({ kind: "failed", reason: "timeout" });
 });
 
-const detachedDescendant = `
+const descendantFixture = (detached: boolean) => `
     const descendant = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
-      detached: true,
+      detached: ${detached},
       stdio: "ignore",
       windowsHide: true
     });
@@ -163,11 +164,13 @@ function stopFixture(pid: number | undefined): void {
   }
 }
 
-test.skipIf(process.platform !== "win32")("cancellation terminates a detached Windows descendant", async () => {
+const descendant = descendantFixture(isWindows);
+
+test("cancellation terminates provider descendants", async () => {
   const controller = new AbortController();
   let descendantPid: number | undefined;
   try {
-    const result = await runFixture(detachedDescendant + "\nsetInterval(() => {}, 1000);", {
+    const result = await runFixture(descendant + "\nsetInterval(() => {}, 1000);", {
       signal: controller.signal,
       exchange(line) {
         descendantPid = Number(line);
@@ -182,10 +185,10 @@ test.skipIf(process.platform !== "win32")("cancellation terminates a detached Wi
   }
 });
 
-test.skipIf(process.platform !== "win32")("reaps a detached descendant after the CLI exits normally", async () => {
+test("terminates provider descendants after the CLI exits normally", async () => {
   let descendantPid: number | undefined;
   try {
-    const result = await runFixture(detachedDescendant + "\nprocess.exitCode = 23;", {
+    const result = await runFixture(descendant + "\nprocess.exitCode = 23;", {
       exchange(line) {
         descendantPid = Number(line);
       }
@@ -198,7 +201,7 @@ test.skipIf(process.platform !== "win32")("reaps a detached descendant after the
   }
 });
 
-test.skipIf(process.platform !== "win32")("reaps the Windows process tree if the owning worker dies", async () => {
+test.skipIf(!isWindows)("reaps the Windows process tree if the owning worker dies", async () => {
   const workerScript = `
     const { runProcess } = await import(process.argv[1]);
     await runProcess({
@@ -211,13 +214,7 @@ test.skipIf(process.platform !== "win32")("reaps the Windows process tree if the
     });
   `;
   const module = new URL("../index.ts", import.meta.url).href;
-  const args = [
-    "--input-type=module",
-    "-e",
-    workerScript,
-    module,
-    detachedDescendant + "\nsetInterval(() => {}, 1000);"
-  ];
+  const args = ["--input-type=module", "-e", workerScript, module, descendant + "\nsetInterval(() => {}, 1000);"];
   const worker = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "inherit"], windowsHide: true });
   const lines = createInterface({ input: worker.stdout });
   let descendantPid: number | undefined;

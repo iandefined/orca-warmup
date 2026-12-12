@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { win32 } from "node:path";
+import { normalize } from "node:path";
 
+import { isWindows } from "std-env";
 import { z } from "zod";
 
 import type { AuthorizeUsage } from "@/providers/types";
@@ -31,8 +32,9 @@ function matchesBinding(left: Binding, right: Binding): boolean {
 }
 
 function evidence(selection: string, directory: string, userId: string): Binding {
+  const normalizedSelection = normalize(selection);
   return {
-    selection: fingerprint(win32.normalize(selection).toLowerCase()),
+    selection: fingerprint(isWindows ? normalizedSelection.toLowerCase() : normalizedSelection),
     directory: fingerprint(directory),
     identity: fingerprint(userId)
   };

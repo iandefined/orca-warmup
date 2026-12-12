@@ -3,7 +3,7 @@
   "id": "warmup",
   "name": "Warmup",
   "icon": "assets/warmup.png",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Check local provider readiness from the Orca status bar.",
   "author": { "name": "Ian de Jesus", "url": "https://github.com/iandefined" },
   "repository": "https://github.com/iandefined/orca-warmup",

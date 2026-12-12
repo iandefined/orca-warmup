@@ -1,9 +1,14 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { isMacOS, isWindows, platform } from "std-env";
 import { expect, test } from "vite-plus/test";
 
 import { type ProcessResult, runProcess } from "@/platform/process";
 import { probeCodexProfile } from "@/providers/codex/provider";
 
-const profile = { executable: "C:\\Tools\\codex.exe", directory: "C:\\Profiles\\selected" };
+const profile = { executable: join(tmpdir(), "codex-fixture"), directory: join(tmpdir(), "selected") };
+const platformOs = isWindows ? "windows" : isMacOS ? "macos" : platform;
 const signal = new AbortController().signal;
 
 test("Codex reads the account only after App Server confirms the selected native home", async () => {
@@ -16,7 +21,7 @@ test("Codex reads the account only after App Server confirms the selected native
     expect(initialInput).toContain('"method":"initialize"');
     const sent: string[] = [];
     const send = (message: string) => sent.push(message);
-    exchange?.(JSON.stringify({ id: 1, result: { platformOs: "windows", codexHome: profile.directory } }), send);
+    exchange?.(JSON.stringify({ id: 1, result: { platformOs, codexHome: profile.directory } }), send);
     expect(sent).toEqual([
       '{"method":"initialized"}\n{"id":2,"method":"account/read","params":{"refreshToken":false}}\n'
     ]);
@@ -32,12 +37,14 @@ test("Codex reads the account only after App Server confirms the selected native
   });
 });
 
-test("Codex stops before account read when App Server resolves a different profile", async () => {
+test.each([
+  { platformOs, codexHome: join(tmpdir(), "other") },
+  { platformOs: platformOs === "windows" ? "linux" : "windows", codexHome: profile.directory }
+])("Codex stops before account read when App Server resolves a different home or platform", async (result) => {
   const run: typeof runProcess = async ({ args, exchange }) => {
     if (args[0] === "--version") {
       return { kind: "exited", code: 0, stdout: "codex-cli 0.174.0" };
     }
-    const result = { platformOs: "windows", codexHome: "C:\\Profiles\\other" };
     const send = () => {
       throw new Error("Account read must not run");
     };
@@ -55,10 +62,7 @@ test("Codex reports signed-out and signed-in-unverified account responses", asyn
   ] as const) {
     const run: typeof runProcess = async ({ args, exchange }) => {
       if (args[0] === "--version") return { kind: "exited", code: 0, stdout: "codex-cli 0.174.0" };
-      exchange?.(
-        JSON.stringify({ id: 1, result: { platformOs: "windows", codexHome: profile.directory } }),
-        () => undefined
-      );
+      exchange?.(JSON.stringify({ id: 1, result: { platformOs, codexHome: profile.directory } }), () => undefined);
       exchange?.(JSON.stringify({ id: 2, result: account }), () => undefined);
       return { kind: "exited", code: 0, stdout: "" };
     };

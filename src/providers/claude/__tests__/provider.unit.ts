@@ -1,15 +1,18 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { expect, test } from "vite-plus/test";
 
 import { runProcess } from "@/platform/process";
 import { probeClaudeProfile } from "@/providers/claude/provider";
 
-const profile = { executable: "C:\\Tools\\claude.exe", directory: "C:\\Profiles\\selected" };
+const profile = { executable: join(tmpdir(), "claude-fixture"), directory: join(tmpdir(), "selected") };
 const signal = new AbortController().signal;
 
 test.each([
   { expected: "signed-in-unverified", code: 0, loggedIn: true, configDirectory: profile.directory },
   { expected: "signed-out", code: 1, loggedIn: false, configDirectory: profile.directory },
-  { expected: "profile-unavailable", code: 0, loggedIn: true, configDirectory: "C:\\Profiles\\other" }
+  { expected: "profile-unavailable", code: 0, loggedIn: true, configDirectory: join(tmpdir(), "other") }
 ])("Claude reports $expected from auth status and the checked directory", async ({ expected, code, ...status }) => {
   const run: typeof runProcess = async ({ args, profile: pinned }) => {
     expect(pinned).toEqual({ variable: "CLAUDE_CONFIG_DIR", directory: profile.directory });

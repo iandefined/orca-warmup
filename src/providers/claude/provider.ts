@@ -1,5 +1,4 @@
-import { homedir } from "node:os";
-import { win32 } from "node:path";
+import { normalize } from "node:path";
 
 import { z } from "zod";
 
@@ -33,17 +32,13 @@ function authStatus(result: ProcessResult, directory: string): ProbeResult {
   if (!parsed.success) {
     return { status: "unavailable" };
   }
-  if (win32.normalize(parsed.data.configDirectory) !== directory) {
+  if (normalize(parsed.data.configDirectory) !== directory) {
     return { status: "profile-unavailable" };
   }
   if (result.code === 1 && !parsed.data.loggedIn) {
     return { status: "signed-out" };
   }
   return { status: result.code === 0 && parsed.data.loggedIn ? "signed-in-unverified" : "unavailable" };
-}
-
-function resolveClaudeProfile(settings: ProfileSettings) {
-  return resolveProfile("claude", settings, { extraDirectories: [win32.join(homedir(), ".local", "bin")] });
 }
 
 function checkClaudeVersion(profile: LocalProfile, signal: AbortSignal, run: typeof runProcess) {
@@ -59,7 +54,7 @@ function checkClaudeVersion(profile: LocalProfile, signal: AbortSignal, run: typ
 
 export async function canAccessClaude(settings: ProfileSettings, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) return false;
-  const resolution = await resolveClaudeProfile(settings);
+  const resolution = await resolveProfile("claude", settings);
   if (signal.aborted || resolution.kind !== "resolved") return false;
   return (await checkClaudeVersion(resolution.profile, signal, runProcess)) === null && !signal.aborted;
 }
@@ -69,7 +64,7 @@ export async function checkClaudeReadiness(settings: ProfileSettings, signal: Ab
     return withUnsupportedUsage({ status: "canceled", reason: "canceled" });
   }
 
-  const resolution = await resolveClaudeProfile(settings);
+  const resolution = await resolveProfile("claude", settings);
   if (resolution.kind !== "resolved") {
     return withUnsupportedUsage({ status: resolution.kind });
   }

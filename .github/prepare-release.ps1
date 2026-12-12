@@ -1,4 +1,7 @@
 $ErrorActionPreference = 'Stop'
+if (!$IsWindows) {
+    throw 'Build the shared release on Windows to include the Windows launcher.'
+}
 
 function Invoke-Git {
     $output = & git @args
@@ -21,8 +24,8 @@ try {
     }
 
     vp run build
-    if ($LASTEXITCODE -ne 0) {
-        throw 'Warmup build failed.'
+    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath 'dist/src/warmup-launcher.exe' -PathType Leaf)) {
+        throw 'Warmup build failed to produce the Windows launcher.'
     }
 
     $release = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) "warmup-release-$([guid]::NewGuid())")
@@ -30,7 +33,7 @@ try {
     Copy-Item -LiteralPath dist/orca-plugin.json, dist/LICENSE, dist/src, dist/assets, dist/licenses, README.md -Destination $package.FullName -Recurse
     Remove-Item -LiteralPath (Join-Path $package.FullName 'src/worker.test.ts')
 
-    orca plugin validate $package.FullName --json | Out-Host
+    node src/platform/orca/run-cli.mjs plugin validate $package.FullName --json | Out-Host
     if ($LASTEXITCODE -ne 0) {
         throw 'Orca rejected the release package.'
     }

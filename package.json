@@ -1,25 +1,26 @@
 {
   "name": "orca-warmup",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "license": "MIT",
   "type": "module",
   "scripts": {
     "prepare": "vp config --hooks --no-agent",
-    "dev": "vp run build && orca plugin dev watch dist --check --json",
+    "dev": "vp run build && node src/platform/orca/run-cli.mjs plugin dev watch dist --check --json",
     "dev:build": "vp run build:launcher && vp pack --watch",
     "build": "vp run build:launcher && vp pack",
     "build:launcher": "node src/platform/process/build-launcher.mjs",
     "check": "vp run fallow && vp check",
     "fix": "vp check --fix",
-    "test:unit": "node src/platform/process/build-launcher.mjs --if-windows && vp test",
-    "test:orca": "vp run build && orca plugin test dist --json",
-    "check:orca": "vp run build && orca plugin check dist --json",
-    "validate:orca": "vp run build && orca plugin validate dist --json",
-    "types": "orca plugin types . --json",
+    "test:unit": "vp run build:launcher && vp test",
+    "test:orca": "vp run build && node src/platform/orca/run-cli.mjs plugin test dist --json",
+    "check:orca": "vp run build && node src/platform/orca/run-cli.mjs plugin check dist --json",
+    "validate:orca": "vp run build && node src/platform/orca/run-cli.mjs plugin validate dist --json",
+    "types": "node src/platform/orca/run-cli.mjs plugin types . --json",
     "fallow": "vpx fallow@3.48.0 --skip health"
   },
   "dependencies": {
+    "std-env": "4.3.0",
     "zod": "4.6.0"
   },
   "devDependencies": {

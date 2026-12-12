@@ -5,6 +5,7 @@ import { isAbsolute, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 
+import { isWindows } from "std-env";
 import { z } from "zod";
 
 type FailureReason = "launch" | "timeout" | "output-limit" | "protocol" | "canceled";
@@ -37,6 +38,7 @@ const allowedEnvironment = [
   "COMMONPROGRAMFILES(X86)",
   "COMMONPROGRAMW6432",
   "COMSPEC",
+  "DBUS_SESSION_BUS_ADDRESS",
   "HOME",
   "HOMEDRIVE",
   "HOMEPATH",
@@ -58,13 +60,14 @@ const allowedEnvironment = [
   "TMPDIR",
   "USERNAME",
   "USERPROFILE",
-  "WINDIR"
+  "WINDIR",
+  "XDG_RUNTIME_DIR"
 ];
 
 const absolutePath = z.string().refine(isAbsolute);
-const fullPath = process.platform === "win32" ? absolutePath.regex(/^(?:[a-z]:[\\/]|[\\/]{2})/i) : absolutePath;
+const fullPath = isWindows ? absolutePath.regex(/^(?:[a-z]:[\\/]|[\\/]{2})/i) : absolutePath;
 const launchOptions = z.object({
-  executable: process.platform === "win32" ? fullPath.refine((path) => path.toLowerCase().endsWith(".exe")) : fullPath,
+  executable: isWindows ? fullPath.refine((path) => path.toLowerCase().endsWith(".exe")) : fullPath,
   profile: z.object({ directory: fullPath }).nullable(),
   timeoutMs: z.number().positive().max(2_147_483_647)
 });
@@ -73,15 +76,24 @@ function childEnvironment(profile: ProcessOptions["profile"]): NodeJS.ProcessEnv
   const names = new Map(Object.keys(process.env).map((name) => [name.toUpperCase(), name]));
   const env: NodeJS.ProcessEnv = {};
   for (const key of allowedEnvironment) {
-    const name = process.platform === "win32" ? names.get(key) : key;
+    const name = isWindows ? names.get(key) : key;
     if (name !== undefined && process.env[name] !== undefined) env[key] = process.env[name];
   }
   if (profile) env[profile.variable] = profile.directory;
   return env;
 }
 
+function killProcessGroup(pid: number): boolean {
+  try {
+    return process.kill(-pid, "SIGKILL");
+  } catch {
+    return false;
+  }
+}
+
 async function terminate(child: ChildProcess): Promise<void> {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  const pid = child.pid;
+  if (pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
   await new Promise<void>((resolve) => {
     const done = () => {
       clearTimeout(timer);
@@ -91,6 +103,7 @@ async function terminate(child: ChildProcess): Promise<void> {
     const timer = setTimeout(done, terminateTimeoutMs);
     child.once("exit", done);
     try {
+      if (!isWindows && killProcessGroup(pid)) return;
       if (!child.kill("SIGKILL")) done();
     } catch {
       done();
@@ -100,10 +113,9 @@ async function terminate(child: ChildProcess): Promise<void> {
 
 function runInDirectory(options: ProcessOptions, cwd: string): Promise<ProcessResult> {
   const env = { ...childEnvironment(options.profile), ...options.environment };
-  const windows = process.platform === "win32";
-  const executable = windows ? fileURLToPath(new URL("./warmup-launcher.exe", import.meta.url)) : options.executable;
-  const args = windows ? [String(process.pid), options.executable, ...options.args] : options.args;
-  const child = spawn(executable, args, { cwd, env, shell: false, windowsHide: true });
+  const executable = isWindows ? fileURLToPath(new URL("./warmup-launcher.exe", import.meta.url)) : options.executable;
+  const args = isWindows ? [String(process.pid), options.executable, ...options.args] : options.args;
+  const child = spawn(executable, args, { cwd, env, shell: false, windowsHide: true, detached: !isWindows });
   return new Promise<ProcessResult>((resolve) => {
     const stdout: Buffer[] = [];
     const decoder = new StringDecoder("utf8");
@@ -191,9 +203,12 @@ function runInDirectory(options: ProcessOptions, cwd: string): Promise<ProcessRe
       }
     });
     child.stderr.on("data", readOutput);
+    child.once("exit", () => {
+      if (!isWindows && !failed && child.pid !== undefined) killProcessGroup(child.pid);
+    });
     child.once("close", (code) => {
       if (failed) return;
-      if (code === null || (windows && code === launcherFailureCode)) {
+      if (code === null || (isWindows && code === launcherFailureCode)) {
         finish({ kind: "failed", reason: "launch" });
         return;
       }

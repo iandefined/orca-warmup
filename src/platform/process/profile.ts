@@ -1,6 +1,8 @@
-import { realpath, stat } from "node:fs/promises";
-import { win32 } from "node:path";
+import { access, constants, realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { delimiter, extname, isAbsolute, join } from "node:path";
 
+import { isLinux, isMacOS, isWindows } from "std-env";
 import { z } from "zod";
 
 type ProfileSettingsLike = { directory: string; executable: string };
@@ -9,8 +11,12 @@ type ProfileResolution =
   | { kind: "resolved"; profile: LocalProfile }
   | { kind: "profile-unavailable" | "cli-missing" | "cli-unsupported" };
 
-const localPath = z.string().regex(/^[a-z]:[/\\]/i);
+const localPath = isWindows ? z.string().regex(/^[a-z]:[/\\]/i) : z.string().refine(isAbsolute);
 const executableNameSchema = z.string().regex(/^[\w.-]+$/);
+
+function executablePath(path: string): boolean {
+  return localPath.safeParse(path).success && (!isWindows || extname(path).toLowerCase() === ".exe");
+}
 
 async function resolvePath(path: string, kind: "directory" | "file"): Promise<string | null> {
   if (!localPath.safeParse(path).success) {
@@ -24,21 +30,30 @@ async function resolvePath(path: string, kind: "directory" | "file"): Promise<st
     }
 
     const info = await stat(resolved);
-    const matches = kind === "directory" ? info.isDirectory() : info.isFile();
-    return matches ? resolved : null;
+    if (kind === "directory") return info.isDirectory() ? resolved : null;
+    if (!info.isFile()) return null;
+    if (!isWindows) await access(resolved, constants.X_OK);
+    return resolved;
   } catch {
     return null;
   }
 }
 
 async function findExecutable(executableName: string, extraDirectories: readonly string[]): Promise<string | null> {
-  const directories = [...(process.env.PATH ?? "").split(";"), ...extraDirectories];
+  const directories = [
+    ...(process.env.PATH ?? "").split(delimiter),
+    ...extraDirectories,
+    join(homedir(), ".local", "bin")
+  ];
+  if (isMacOS) directories.push("/opt/homebrew/bin", "/usr/local/bin");
+  if (isLinux) directories.push("/usr/local/bin");
+  const name = isWindows ? `${executableName}.exe` : executableName;
 
   for (const entry of directories) {
     const directory = entry.trim().replace(/^"(.*)"$/, "$1");
     if (localPath.safeParse(directory).success) {
-      const executable = await resolvePath(win32.join(directory, `${executableName}.exe`), "file");
-      if (executable && win32.extname(executable).toLowerCase() === ".exe") {
+      const executable = await resolvePath(join(directory, name), "file");
+      if (executable && executablePath(executable)) {
         return executable;
       }
     }
@@ -61,10 +76,7 @@ export async function resolveProfile(
     return { kind: "profile-unavailable" };
   }
 
-  if (
-    settings.executable &&
-    (!localPath.safeParse(settings.executable).success || win32.extname(settings.executable).toLowerCase() !== ".exe")
-  ) {
+  if (settings.executable && !executablePath(settings.executable)) {
     return { kind: "cli-unsupported" };
   }
 
@@ -74,7 +86,7 @@ export async function resolveProfile(
   if (!executable) {
     return { kind: "cli-missing" };
   }
-  if (win32.extname(executable).toLowerCase() !== ".exe") {
+  if (!executablePath(executable)) {
     return { kind: "cli-unsupported" };
   }
 

@@ -3,10 +3,9 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-if (process.platform !== "win32") {
-  if (process.argv[2] === "--if-windows") process.exit(0);
-  throw new Error("Build the Warmup Windows launcher on Windows.");
-}
+import { isWindows } from "std-env";
+
+if (!isWindows) process.exit(0);
 
 const windowsDirectory = process.env.SystemRoot;
 if (!windowsDirectory) throw new Error("Windows SystemRoot is unavailable.");

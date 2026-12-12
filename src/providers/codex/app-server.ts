@@ -1,5 +1,6 @@
-import { win32 } from "node:path";
+import { normalize } from "node:path";
 
+import { isMacOS, isWindows, platform } from "std-env";
 import { z } from "zod";
 
 import type { LocalProfile, runProcess } from "@/platform/process";
@@ -140,6 +141,7 @@ export async function readCodexAccount(
   run: typeof runProcess,
   authorizeUsage?: AuthorizeUsage
 ): Promise<ProbeResult> {
+  const platformOs = isWindows ? "windows" : isMacOS ? "macos" : platform;
   const probe: { expectedId: number; outcome: ProbeResult } = {
     expectedId: requestIds.initialize,
     outcome: { status: "unavailable" }
@@ -154,7 +156,7 @@ export async function readCodexAccount(
     timeoutMs: authorizeUsage ? 10_500 : 8000,
     captureStdout: false,
     initialInput: request(requestIds.initialize, "initialize", {
-      clientInfo: { name: "orca_warmup", title: "Warmup", version: "1.0.1" },
+      clientInfo: { name: "orca_warmup", title: "Warmup", version: "1.0.2" },
       capabilities: authorizeUsage ? { experimentalApi: true } : undefined
     }),
     exchange(line, send) {
@@ -185,10 +187,7 @@ export async function readCodexAccount(
       if (expectedId === requestIds.initialize) {
         const initialized = initializeResultSchema.safeParse(payload);
         if (!initialized.success) return true;
-        if (
-          initialized.data.platformOs !== "windows" ||
-          win32.normalize(initialized.data.codexHome) !== profile.directory
-        ) {
+        if (initialized.data.platformOs !== platformOs || normalize(initialized.data.codexHome) !== profile.directory) {
           probe.outcome = { status: "profile-unavailable" };
           return true;
         }

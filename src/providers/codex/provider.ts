@@ -1,3 +1,7 @@
+import { join } from "node:path";
+
+import { isWindows } from "std-env";
+
 import { type LocalProfile, resolveProfile, runProcess } from "@/platform/process";
 import { checkCliVersion } from "@/providers/cli";
 import type { AuthorizeUsage, ProbeResult, ProfileSettings } from "@/providers/types";
@@ -16,8 +20,8 @@ export async function checkCodexReadiness(
     return { status: "canceled", reason: "canceled" };
   }
 
-  const localAppData = process.env.LOCALAPPDATA;
-  const extraDirectories = localAppData ? [win32.join(localAppData, "Programs", "OpenAI", "Codex", "bin")] : [];
+  const localAppData = isWindows ? process.env.LOCALAPPDATA : undefined;
+  const extraDirectories = localAppData ? [join(localAppData, "Programs", "OpenAI", "Codex", "bin")] : [];
   const resolution = await resolveProfile("codex", settings, { extraDirectories });
   if (resolution.kind !== "resolved") {
     return { status: resolution.kind };
@@ -50,4 +54,3 @@ export async function probeCodexProfile(
 
   return readCodexAccount(profile, signal, run, authorizeUsage);
 }
-import { win32 } from "node:path";

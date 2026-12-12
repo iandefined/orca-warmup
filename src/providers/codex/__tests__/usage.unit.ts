@@ -1,10 +1,15 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { isMacOS, isWindows, platform } from "std-env";
 import { expect, test, vi } from "vite-plus/test";
 
 import type { ProcessResult, runProcess } from "@/platform/process";
 import { probeCodexProfile } from "@/providers/codex/provider";
 import type { AuthorizeUsage } from "@/providers/types";
 
-const profile = { executable: "C:\\Tools\\codex.exe", directory: "C:\\Profiles\\selected" };
+const profile = { executable: join(tmpdir(), "codex-fixture"), directory: join(tmpdir(), "selected") };
+const platformOs = isWindows ? "windows" : isMacOS ? "macos" : platform;
 const workspace = {
   chatgptAccountId: "fixture-workspace",
   backendOrigin: "https://chatgpt.com",
@@ -58,7 +63,7 @@ function check(
       for (const line of data.trim().split("\n")) sent.push(JSON.parse(line) as unknown);
     };
     const deliver = (message: unknown) => exchange?.(JSON.stringify(message), send);
-    deliver({ id: 1, result: { platformOs: "windows", codexHome: profile.directory } });
+    deliver({ id: 1, result: { platformOs, codexHome: profile.directory } });
     expect(sent.splice(0)).toEqual([
       { method: "initialized" },
       { id: 2, method: "account/read", params: { refreshToken: false } }

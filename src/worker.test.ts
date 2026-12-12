@@ -8,11 +8,16 @@ import { assert, mockHost, mountWorker, test } from "orca/testing";
 import * as workerModule from "./worker";
 
 void test("starts enabled providers automatically and skips disabled providers", async () => {
-  if (process.platform !== "win32") return;
   const home = await mkdtemp(join(tmpdir(), "warmup-status-test-"));
   const alternate = join(home, "alternate");
-  const previous = { USERPROFILE: process.env.USERPROFILE, CODEX_HOME: process.env.CODEX_HOME, PATH: process.env.PATH };
+  const previous = {
+    HOME: process.env.HOME,
+    USERPROFILE: process.env.USERPROFILE,
+    CODEX_HOME: process.env.CODEX_HOME,
+    PATH: process.env.PATH
+  };
   await mkdir(alternate);
+  process.env.HOME = home;
   process.env.USERPROFILE = home;
   process.env.CODEX_HOME = alternate;
   process.env.PATH = alternate;
