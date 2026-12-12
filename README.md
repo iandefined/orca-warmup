@@ -1,50 +1,57 @@
-# Warmup
+# Warmup for Orca
 
-Warmup shows provider readiness in Orca’s bottom status bar. It uses your default local profiles and checks enabled providers when it starts.
+Warmup puts Codex and Claude Code readiness in [Orca](https://orca.dev/)'s bottom status bar. It detects your default local profiles, checks enabled providers while Orca is open, and shows available Codex usage in the Warmup sidebar.
 
 ## Install
 
-From source, follow the build steps below to produce `dist/`. From a built copy, use the folder containing `orca-plugin.json` and `src/`. Install that folder with Orca. [Orca plugin installation](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-authoring.md)
+You’ll need Orca **1.4.299 or later** on Windows x64 with .NET Framework 4.x, and a supported native CLI for each provider you use. Warmup has been tested on Windows 11 x64.
 
-```powershell
-orca plugin install .\dist --json
-```
+1. Download `orca-warmup-v1.0.0-windows-x64.zip` from the [v1.0.0 release](https://github.com/iandefined/orca-warmup/releases/tag/v1.0.0).
+2. With Orca open, run these commands from the directory containing the ZIP.
 
-Review Orca's requested worker, settings, and storage access. If you approve, rerun the command Orca prints with its approval fingerprint.
+   ```powershell
+   Expand-Archive .\orca-warmup-v1.0.0-windows-x64.zip .\orca-warmup-v1.0.0-windows-x64
+   orca plugin install .\orca-warmup-v1.0.0-windows-x64 --json
+   ```
 
-## Use Warmup
+3. Review the access Orca lists. If you approve, rerun the command Orca prints with its approval fingerprint.
+4. Click **Warmup** beside the bolt in Orca’s bottom status bar. The **Warmup** panel opens in the current workspace’s right sidebar. It also opens from the command palette with **Warmup: Show provider usage and status**.
 
-- Click the Warmup item in Orca’s bottom status bar to open **Warmup** in the current workspace’s right sidebar. Providers appear after Warmup detects a usable local sign-in.
-- **Warm Up Now** checks enabled providers without sending a prompt. The **Warm up interval** in Settings applies to every enabled provider and defaults to five minutes.
-- The Claude Code switch is available when Warmup can find the default profile and run a supported native CLI. Re-enabling a previously detected provider shows its card while the new check runs.
-- The panel follows Orca’s active theme, including custom colors and the configured interface font stack.
-- Warmup uses `%USERPROFILE%\.codex` and `%USERPROFILE%\.claude`. It finds native CLI executables on `PATH` or in supported native install locations.
+For updates, download the new release ZIP and install its extracted folder the same way. To stop checks, disable Warmup in **Settings → Plugins**. To remove it, run `orca plugin uninstall local.warmup --json`.
 
-If Warmup reports a changed Codex sign-in, verify the active account in Codex, then run **Warmup: Confirm Codex sign-in** from the command palette. Claude Code readiness verifies profile authentication. Its account identity and quota remain unknown.
+## Provider setup
 
-## Privacy and provider policy
+| Provider    | Native CLI       | Default profile         | What Warmup shows                                                                 |
+| ----------- | ---------------- | ----------------------- | --------------------------------------------------------------------------------- |
+| Codex       | 0.174.0 or later | `%USERPROFILE%\.codex`  | Sign-in readiness and available 5-hour and weekly usage from the Codex App Server |
+| Claude Code | 2.1.268 or later | `%USERPROFILE%\.claude` | Sign-in status for the default profile. Account identity and quota are unknown.   |
 
-Warmup runs readiness and supported usage checks without sending prompts. The CLIs may contact their account services and update profile files during normal operation. Warmup stores opaque Codex binding fingerprints locally and keeps usage in worker memory.
+Sign in through each provider’s CLI as usual. Warmup finds native executables on `PATH` or in supported native install locations. Providers without detected sign-in stay out of the summary. If Claude Code is unavailable, its switch is disabled.
 
-Claude Code subscription automation requires permission for the target plan. Codex's documented scripted execution does not establish permission for subscription warm-up. An inference feature requires a separately approved execution and authentication path for the target plan. [Provider policy decisions](DISCOVERY.md)
+**Warm Up Now** runs a check immediately. In the panel’s **Settings**, enable or disable either provider and set **Warm up interval**, which defaults to five minutes for all enabled providers. A dash means the usage reading is unavailable.
 
-## Compatibility
+If Warmup flags a changed Codex sign-in, verify the active account in Codex and run **Warmup: Confirm Codex sign-in** from Orca’s command palette to resume showing usage.
 
-| Component   | Requirement                                 | Verified                                            |
-| ----------- | ------------------------------------------- | --------------------------------------------------- |
-| Windows     | Windows 10 or later with .NET Framework 4.x | Windows 11 x64 process and install tests            |
-| Orca        | 1.4.299 manifest floor                      | Windows Orca 1.4.305                                |
-| Codex       | Native CLI 0.174.0 or later                 | 0.174.0 signed-in usage check                       |
-| Claude Code | Native CLI 2.1.268 or later                 | 2.1.268 signed-out readiness and signed-in fixtures |
+## Access and privacy
+
+Warmup runs a trusted worker as your Windows user so it can launch the local CLIs. It requests `settings:own` for provider switches and the interval, and `storage:own` for opaque Codex sign-in fingerprints. Usage stays in worker memory. Checks send no prompts. The CLIs may contact provider services and update their own profile files during normal operation.
+
+Windows desktop checks covered Orca 1.4.299 and 1.4.305. Codex usage was verified with a signed-in native CLI. Claude Code was verified with a signed-out native CLI and signed-in fixtures.
 
 ## Develop
 
-Build on Windows with Vite+, the Orca CLI, and the inbox .NET Framework C# compiler. Run these commands from the repository root.
+Run these commands from the source checkout on Windows with [Vite+](https://www.viteplus.dev/guide/), Orca’s native CLI, and the .NET Framework C# compiler.
 
 ```powershell
 vp install --frozen-lockfile
 vp run types
 vp run build
+orca plugin install .\dist --json
+```
+
+To develop against a running Orca, use `vp run dev` for Orca’s watcher and `vp run dev:build` to rebuild as source files change. Restart the build watcher after changing the launcher.
+
+```powershell
 vp run check
 vp run test:unit
 vp run test:orca
@@ -52,12 +59,6 @@ vp run check:orca
 vp run validate:orca
 ```
 
-The build packages the Windows launcher, worker, Warmup panel, and manifest. `vp run dev` loads that folder in Orca’s development watcher. Use `vp run dev:build` to rebuild TypeScript as you edit. Restart that command after editing the launcher.
+## License
 
-On Windows, each CLI starts in a Job Object. The launcher stops descendants when the CLI exits, the worker cancels the check, or the worker process dies. Windows Job Objects contain processes created directly by the job's members. [Microsoft Job Object documentation](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)
-
-The Codex mark in Warmup comes from the Orca project's status bar. [Orca source](https://github.com/stablyai/orca/blob/main/src/renderer/src/components/status-bar/accounts/provider-icons.tsx), [Orca's MIT license](assets/orca-license.txt)
-
-Warmup uses Lucide’s Zap and Refresh CW icons. [Lucide license](assets/lucide-license.txt)
-
-[Discovery](DISCOVERY.md) records implementation references and their licenses. This repository has no distribution license recorded.
+Warmup is [MIT licensed](LICENSE). The release includes separate notices for [Orca’s Codex mark](assets/orca-license.txt), [Lucide icons](assets/lucide-license.txt), and [Zod](https://github.com/colinhacks/zod/blob/main/LICENSE).

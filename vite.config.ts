@@ -15,6 +15,7 @@ export default defineConfig({
     dts: false,
     copy: [
       { from: "orca-plugin.json", to: "dist" },
+      { from: "LICENSE", to: "dist" },
       { from: "assets/warmup.png", to: "dist/assets" },
       { from: "assets/lucide-license.txt", to: "dist/assets" },
       { from: "assets/orca-license.txt", to: "dist/assets" },

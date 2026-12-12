@@ -1,12 +1,24 @@
 # Working on Warmup
 
-Read [PLAN.md](PLAN.md) for architecture, scope, milestones and engineering conventions. [DISCOVERY.md](DISCOVERY.md) records the source evidence and provider limitations.
+Warmup is a Windows Orca plugin that checks local Codex and Claude Code readiness and displays available usage. The v1 release is installed from a built folder and targets Orca 1.4.299 or newer.
 
-- Use `feat/` and `fix/` branches. Leave committing, publishing, and live provider tests to explicit user authorization.
-- Use Vite+ and the pinned package manager. Run `vp run types` before checking a fresh checkout. `vp run build` writes the loadable Orca plugin to `dist/`. `tsconfig.json` owns the `@/` mapping used by Vite+, Vitest, and Pack.
-- Use `./` for neighboring files and `@/` for cross-directory imports. Import a module's named public API from its `index.ts` or a designated public file. Keep private implementation files private. Oxlint checks import spelling, and Fallow checks boundaries, cycles, and dead code.
-- Keep `worker.ts` and `ui/agents/agents.ts` as composition roots. Put readiness, default profile selection, cancellation, and Codex account binding in `features/readiness/`. Keep provider CLI behavior in its adapter.
-- Put the shared provider interval timer in `features/scheduling/`. Keep usage samples in memory and persist only the Codex binding through Orca storage.
-- Put status-bar presentation, commands, and the panel bridge in `platform/orca/`. Keep Warmup panel presentation and controls in `ui/agents/`. Send only display data to the panel. Keep paths, identities, and CLI output in the worker.
-- Keep types, constants, and pure helpers with their owner. Use `src/types/` and `src/constants/` for values shared across modules. Validate external data with Zod at the boundary and infer types from schemas when both describe the same data. Avoid global utility modules and cross-provider imports.
-- Colocate Vitest cases as `__tests__/*.unit.ts`. Register Orca worker tests as `*.test.ts` entries in Vite+ Pack. Run the smallest relevant check, then `vp run check` and the affected test lanes.
+## Workflow
+
+- Use Conventional Commits and `feat/` or `fix/` branches. Get explicit authorization before committing, publishing, or running a signed-in provider check.
+- Load the installed Orca plugin authoring skill for host, manifest, or release work. Use Vite+ with the pinned Node and pnpm versions. Run `vp run types` on a fresh checkout and leave the generated `.orca/` alone.
+- Run the smallest affected check first, then `vp run check` and the relevant test lanes in the README. Colocate Vitest cases in `__tests__/*.unit.ts`. Add Orca worker `*.test.ts` files to Vite+ Pack's entries. Use fixtures without live credentials.
+- `vp run build` creates the installable `dist/` folder. Pack resolves `@/` and bundles Zod while leaving Orca and Node modules external. Validate and install the built folder in an isolated Orca profile for release smoke tests. Keep the manifest and package versions aligned and ship the launcher and license notices in the release ZIP.
+
+## Module ownership
+
+- `src/worker.ts` and `src/ui/agents/agents.ts` wire up the worker and the sandboxed HTML panel. Keep panel controls in `ui/agents/` and use Orca theme tokens. The panel receives display data only.
+- `platform/orca/` owns host calls, status-bar presentation, commands, settings and the panel bridge. `platform/process/` owns native executable and profile resolution, bounded process I/O, and Windows Job Object cleanup.
+- `features/readiness/` owns default profile selection, check coordination, cancellation, and Codex account binding. `features/scheduling/` owns the shared interval. Keep usage in memory and persist only the Codex binding through Orca storage.
+- `providers/codex/` and `providers/claude/` own their CLI protocols and readiness interpretation. Keep them independent. Use supported native CLI interfaces and explicit profiles. Withhold Codex usage after an account change until the user confirms the binding. Claude Code usage remains unknown.
+
+## Code conventions
+
+- Use `./` for neighbors and `@/` for cross-directory imports. Go through named public exports from each capability's `index.ts` or designated public file. Oxlint checks import spelling. Fallow checks boundaries, cycles, and dead code.
+- Keep types, constants and pure helpers with their owners. Use `src/types/` and `src/constants/` when multiple modules genuinely need the values. Use strict TypeScript and validate external data with Zod at the owning boundary. Infer types from schemas that own a shape.
+- Keep diagnostics local and structured. Exclude credentials, identities, sensitive paths, prompts, and raw CLI output. Reserve comments for constraints the code or tests cannot express. Get explicit approval before adding prose comments to handwritten UI code.
+- Keep inference out of readiness checks. Any proposal to add inference needs a supported provider execution and authentication path, review of terms for the target plan, and separate approval for live testing. Never retry or switch accounts to evade limits.
