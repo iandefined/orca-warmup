@@ -154,7 +154,7 @@ export async function readCodexAccount(
     timeoutMs: authorizeUsage ? 10_500 : 8000,
     captureStdout: false,
     initialInput: request(requestIds.initialize, "initialize", {
-      clientInfo: { name: "orca_warmup", title: "Warmup", version: "1.0.0" },
+      clientInfo: { name: "orca_warmup", title: "Warmup", version: "1.0.1" },
       capabilities: authorizeUsage ? { experimentalApi: true } : undefined
     }),
     exchange(line, send) {

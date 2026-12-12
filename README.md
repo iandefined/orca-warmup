@@ -6,18 +6,17 @@ Warmup puts Codex and Claude Code readiness in [Orca](https://orca.dev/)'s botto
 
 You’ll need Orca **1.4.299 or later** on Windows x64 with .NET Framework 4.x, and a supported native CLI for each provider you use. Warmup has been tested on Windows 11 x64.
 
-1. Download `orca-warmup-v1.0.0-windows-x64.zip` from the [v1.0.0 release](https://github.com/iandefined/orca-warmup/releases/tag/v1.0.0).
-2. With Orca open, run these commands from the directory containing the ZIP.
+With Orca open, run this in PowerShell.
 
-   ```powershell
-   Expand-Archive .\orca-warmup-v1.0.0-windows-x64.zip .\orca-warmup-v1.0.0-windows-x64
-   orca plugin install .\orca-warmup-v1.0.0-windows-x64 --json
-   ```
+```powershell
+orca plugin install iandefined/orca-warmup --json
+```
 
-3. Review the access Orca lists. If you approve, rerun the command Orca prints with its approval fingerprint.
-4. With a workspace open, click **Warmup** beside the bolt in Orca’s bottom status bar to open the right sidebar panel. The command palette also offers **Warmup: Show provider usage and status**.
+Review the access Orca lists. If you approve, rerun the command Orca prints with its approval fingerprint. With a workspace open, click **Warmup** in the bottom status bar to open the right sidebar panel. You can also run **Warmup: Show provider usage and status** from the command palette.
 
-For updates, download the new release ZIP and install its extracted folder the same way. To stop checks, disable Warmup in **Settings → Plugins**. To remove it, run `orca plugin uninstall local.warmup --json`.
+If you installed the v1.0.0 ZIP, remove that copy with `orca plugin uninstall local.warmup --json` before switching. Orca uses a new plugin identity for the Git install, so set your provider switches and interval again if you customized them.
+
+To update, run `orca plugin update iandefined.warmup --json`. To stop checks, disable Warmup in **Settings → Plugins**. To remove it, run `orca plugin uninstall iandefined.warmup --json`.
 
 ## Provider setup
 
