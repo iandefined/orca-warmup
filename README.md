@@ -15,7 +15,7 @@ You’ll need Orca **1.4.299 or later** on Windows x64 with .NET Framework 4.x, 
    ```
 
 3. Review the access Orca lists. If you approve, rerun the command Orca prints with its approval fingerprint.
-4. Click **Warmup** beside the bolt in Orca’s bottom status bar. The **Warmup** panel opens in the current workspace’s right sidebar. It also opens from the command palette with **Warmup: Show provider usage and status**.
+4. With a workspace open, click **Warmup** beside the bolt in Orca’s bottom status bar to open the right sidebar panel. The command palette also offers **Warmup: Show provider usage and status**.
 
 For updates, download the new release ZIP and install its extracted folder the same way. To stop checks, disable Warmup in **Settings → Plugins**. To remove it, run `orca plugin uninstall local.warmup --json`.
 

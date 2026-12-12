@@ -7,7 +7,7 @@ Warmup is a Windows Orca plugin that checks local Codex and Claude Code readines
 - Use Conventional Commits and `feat/` or `fix/` branches. Get explicit authorization before committing, publishing, or running a signed-in provider check.
 - Load the installed Orca plugin authoring skill for host, manifest, or release work. Use Vite+ with the pinned Node and pnpm versions. Run `vp run types` on a fresh checkout and leave the generated `.orca/` alone.
 - Run the smallest affected check first, then `vp run check` and the relevant test lanes in the README. Colocate Vitest cases in `__tests__/*.unit.ts`. Add Orca worker `*.test.ts` files to Vite+ Pack's entries. Use fixtures without live credentials.
-- `vp run build` creates the installable `dist/` folder. Pack resolves `@/` and bundles Zod while leaving Orca and Node modules external. Validate and install the built folder in an isolated Orca profile for release smoke tests. Keep the manifest and package versions aligned and ship the launcher and license notices in the release ZIP.
+- `vp run build` creates the installable `dist/` folder. Pack resolves `@/` and bundles Zod while leaving Orca and Node modules external. Keep the manifest, package and Codex App Server client versions aligned. Archive the contents of `dist/` without `src/worker.test.ts`, keeping the manifest, launcher and license notices in their built locations. Validate and install the extracted folder in an isolated Orca profile. The panel opener targets the folder install identity `local.warmup`.
 
 ## Module ownership
 
