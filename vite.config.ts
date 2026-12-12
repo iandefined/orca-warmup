@@ -4,18 +4,25 @@ export default defineConfig({
   resolve: { tsconfigPaths: true },
   pack: {
     entry: {
+      "agents.js": "src/ui/agents/agents.ts",
       "worker.ts": "src/worker.ts",
-      "panel.tsx": "src/panel.tsx",
-      "panel.check.ts": "src/panel.check.ts",
-      "panel.test.tsx": "src/panel.test.tsx",
       "worker.test.ts": "src/worker.test.ts"
     },
     outDir: "dist/src",
     outputOptions: { entryFileNames: "[name]" },
     target: "es2022",
-    deps: { neverBundle: [/^orca(?:\/|$)/, /^node:/] },
+    deps: { alwaysBundle: ["zod"], onlyBundle: ["zod"], neverBundle: [/^orca(?:\/|$)/, /^node:/] },
     dts: false,
-    copy: [{ from: "orca-plugin.json", to: "dist" }]
+    copy: [
+      { from: "orca-plugin.json", to: "dist" },
+      { from: "assets/warmup.png", to: "dist/assets" },
+      { from: "assets/lucide-license.txt", to: "dist/assets" },
+      { from: "assets/orca-license.txt", to: "dist/assets" },
+      { from: "node_modules/zod/LICENSE", to: "dist/licenses/zod" },
+      { from: "src/ui/agents/agents.html", to: "dist/src" },
+      { from: "src/ui/agents/agents.css", to: "dist/src" },
+      { from: "src/platform/process/warmup-launcher.exe", to: "dist/src" }
+    ]
   },
   fmt: {
     printWidth: 120,

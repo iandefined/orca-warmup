@@ -1,9 +1,19 @@
 import { createHash, randomUUID } from "node:crypto";
 import { win32 } from "node:path";
 
-import { isRecord } from "@/contracts/json";
+import { z } from "zod";
 
-type Binding = { selection: string; directory: string; identity: string };
+import type { AuthorizeUsage } from "@/providers/types";
+
+const fingerprintSchema = z.string().regex(/^[a-f0-9]{64}$/);
+const bindingSchema = z.object({
+  selection: fingerprintSchema,
+  directory: fingerprintSchema,
+  identity: fingerprintSchema
+});
+const storedBindingSchema = bindingSchema.nullable();
+
+type Binding = z.infer<typeof bindingSchema>;
 type Candidate = Binding & { token: string };
 type BindingStatus = "ready" | "unavailable" | "profile-changed" | "canceled";
 
@@ -16,20 +26,40 @@ function fingerprint(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-function isFingerprint(value: unknown): value is string {
-  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
-}
-
-function isBinding(value: unknown): value is Binding {
-  return isRecord(value) && [value.selection, value.directory, value.identity].every(isFingerprint);
-}
-
 function matchesBinding(left: Binding, right: Binding): boolean {
   return left.selection === right.selection && left.directory === right.directory && left.identity === right.identity;
 }
 
+function evidence(selection: string, directory: string, userId: string): Binding {
+  return {
+    selection: fingerprint(win32.normalize(selection).toLowerCase()),
+    directory: fingerprint(directory),
+    identity: fingerprint(userId)
+  };
+}
+
+function requiresConfirmation(existing: Binding | null, binding: Binding): boolean {
+  return existing !== null && (existing.directory !== binding.directory || existing.identity !== binding.identity);
+}
+
 export function createCodexBinding(store: BindingStore) {
   let candidate: Candidate | undefined;
+
+  async function usageAuthorization(
+    selection: string,
+    confirmationToken: string | undefined,
+    signal: AbortSignal
+  ): Promise<AuthorizeUsage> {
+    const previous = storedBindingSchema.safeParse(await store.read(signal));
+    return (directory, userId) => {
+      if (signal.aborted || !previous.success) return false;
+      const binding = evidence(selection, directory, userId);
+      if (confirmationToken !== undefined) {
+        return candidate !== undefined && candidate.token === confirmationToken && matchesBinding(candidate, binding);
+      }
+      return !requiresConfirmation(previous.data, binding);
+    };
+  }
 
   async function check(
     selection: string,
@@ -38,26 +68,20 @@ export function createCodexBinding(store: BindingStore) {
     confirmationToken: string | undefined,
     signal: AbortSignal
   ): Promise<BindingStatus> {
-    const binding = {
-      selection: fingerprint(win32.normalize(selection).toLowerCase()),
-      directory: fingerprint(directory),
-      identity: fingerprint(userId)
-    };
+    const binding = evidence(selection, directory, userId);
     const existing = await store.read(signal);
     signal.throwIfAborted();
-    if (existing !== null && !isBinding(existing)) {
+    const parsed = storedBindingSchema.safeParse(existing);
+    if (!parsed.success) {
       return "unavailable";
     }
-    if (existing && matchesBinding(existing, binding)) {
+    const previous = parsed.data;
+    if (previous && matchesBinding(previous, binding)) {
       candidate = undefined;
-      return "ready";
+      return confirmationToken === undefined ? "ready" : "canceled";
     }
 
-    const changed =
-      existing &&
-      (existing.selection === binding.selection || existing.directory === binding.directory) &&
-      (existing.directory !== binding.directory || existing.identity !== binding.identity);
-    if (changed) {
+    if (requiresConfirmation(previous, binding)) {
       if (!candidate || !matchesBinding(candidate, binding)) {
         candidate = { ...binding, token: randomUUID() };
       }
@@ -76,6 +100,7 @@ export function createCodexBinding(store: BindingStore) {
 
   return {
     check,
+    usageAuthorization,
     get confirmationToken() {
       return candidate?.token;
     },

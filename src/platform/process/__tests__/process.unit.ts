@@ -1,5 +1,8 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
+import { createInterface } from "node:readline";
 
 import { expect, test, vi } from "vite-plus/test";
 
@@ -53,7 +56,7 @@ test("uses a disposable working directory, structured arguments, and an explicit
   }
 });
 
-test("supports initialization, UTF-8 line exchange, and explicit stdin closure", async () => {
+test("exchanges UTF-8 lines and closes stdin without retaining stdout when requested", async () => {
   const script = `
     const input = require("node:readline").createInterface({ input: process.stdin });
     input.on("line", (line) => {
@@ -69,6 +72,7 @@ test("supports initialization, UTF-8 line exchange, and explicit stdin closure",
   `;
   const received: string[] = [];
   const result = await runFixture(script, {
+    captureStdout: false,
     initialInput: "initialize\n",
     exchange(line, send) {
       received.push(line);
@@ -77,7 +81,7 @@ test("supports initialization, UTF-8 line exchange, and explicit stdin closure",
     }
   });
   expect(received).toEqual(["ready €", "confirm"]);
-  expect(result).toEqual({ kind: "exited", code: 0, stdout: "ready €\r\nconfirm\nfinished" });
+  expect(result).toEqual({ kind: "exited", code: 0, stdout: "" });
 });
 
 test("delivers a trailing stdout line before reporting exit", async () => {
@@ -122,18 +126,48 @@ test("times out a process that does not exit", async () => {
   expect(result).toEqual({ kind: "failed", reason: "timeout" });
 });
 
-test.skipIf(process.platform !== "win32")("cancellation terminates a spawned Windows descendant", async () => {
-  const controller = new AbortController();
-  let descendantPid: number | undefined;
-  const script = `
+const detachedDescendant = `
     const descendant = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+      detached: true,
       stdio: "ignore",
       windowsHide: true
     });
+    descendant.unref();
     descendant.once("spawn", () => console.log(descendant.pid));
-  `;
+`;
+
+async function expectGone(pid: number | undefined): Promise<void> {
+  if (!pid || !Number.isInteger(pid)) throw new Error("The fixture did not report a descendant PID.");
+  await expect
+    .poll(
+      () => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch (error) {
+          if (error instanceof Error && "code" in error && error.code === "ESRCH") return false;
+          throw error;
+        }
+      },
+      { timeout: 1000 }
+    )
+    .toBe(false);
+}
+
+function stopFixture(pid: number | undefined): void {
+  if (!pid || !Number.isInteger(pid)) return;
   try {
-    const result = await runFixture(script, {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // The descendant can exit before the fixture ends.
+  }
+}
+
+test.skipIf(process.platform !== "win32")("cancellation terminates a detached Windows descendant", async () => {
+  const controller = new AbortController();
+  let descendantPid: number | undefined;
+  try {
+    const result = await runFixture(detachedDescendant + "\nsetInterval(() => {}, 1000);", {
       signal: controller.signal,
       exchange(line) {
         descendantPid = Number(line);
@@ -141,31 +175,63 @@ test.skipIf(process.platform !== "win32")("cancellation terminates a spawned Win
       }
     });
     expect(result).toEqual({ kind: "failed", reason: "canceled" });
-    if (!descendantPid || !Number.isInteger(descendantPid))
-      throw new Error("The fixture did not report a descendant PID.");
-    const pid = descendantPid;
-    await expect
-      .poll(
-        () => {
-          try {
-            process.kill(pid, 0);
-            return true;
-          } catch (error) {
-            if (error instanceof Error && "code" in error && error.code === "ESRCH") return false;
-            throw error;
-          }
-        },
-        { timeout: 1000 }
-      )
-      .toBe(false);
+    await expectGone(descendantPid);
     descendantPid = undefined;
   } finally {
-    if (descendantPid) {
-      try {
-        process.kill(descendantPid, "SIGKILL");
-      } catch {
-        // The descendant can already have exited by the time the fixture ends.
+    stopFixture(descendantPid);
+  }
+});
+
+test.skipIf(process.platform !== "win32")("reaps a detached descendant after the CLI exits normally", async () => {
+  let descendantPid: number | undefined;
+  try {
+    const result = await runFixture(detachedDescendant + "\nprocess.exitCode = 23;", {
+      exchange(line) {
+        descendantPid = Number(line);
       }
-    }
+    });
+    expect(result).toEqual({ kind: "exited", code: 23, stdout: `${descendantPid}\n` });
+    await expectGone(descendantPid);
+    descendantPid = undefined;
+  } finally {
+    stopFixture(descendantPid);
+  }
+});
+
+test.skipIf(process.platform !== "win32")("reaps the Windows process tree if the owning worker dies", async () => {
+  const workerScript = `
+    const { runProcess } = await import(process.argv[1]);
+    await runProcess({
+      executable: process.execPath,
+      args: ["-e", process.argv[2]],
+      profile: null,
+      signal: new AbortController().signal,
+      timeoutMs: 10000,
+      exchange(line) { console.log(line); }
+    });
+  `;
+  const module = new URL("../index.ts", import.meta.url).href;
+  const args = [
+    "--input-type=module",
+    "-e",
+    workerScript,
+    module,
+    detachedDescendant + "\nsetInterval(() => {}, 1000);"
+  ];
+  const worker = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "inherit"], windowsHide: true });
+  const lines = createInterface({ input: worker.stdout });
+  let descendantPid: number | undefined;
+  try {
+    const [line] = await once(lines, "line", { signal: AbortSignal.timeout(3000) });
+    descendantPid = Number(line);
+    const exited = once(worker, "exit", { signal: AbortSignal.timeout(1000) });
+    expect(worker.kill("SIGKILL")).toBe(true);
+    await exited;
+    await expectGone(descendantPid);
+    descendantPid = undefined;
+  } finally {
+    lines.close();
+    if (worker.exitCode === null && worker.signalCode === null) worker.kill("SIGKILL");
+    stopFixture(descendantPid);
   }
 });

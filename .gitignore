@@ -3,6 +3,7 @@ node_modules/
 .vite-cache/
 coverage/
 dist/
+/src/platform/process/warmup-launcher.exe
 .env
 .env.*
 !.env.example

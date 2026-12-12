@@ -8,7 +8,7 @@ export function processFailure(result: ProcessFailure): ProbeResult {
   return { status: result.reason === "canceled" ? "canceled" : "unavailable", reason: result.reason };
 }
 
-function isSupportedVersion(output: string, pattern: RegExp, minimum: Version): boolean {
+function supportsCliVersion(output: string, pattern: RegExp, minimum: Version): boolean {
   const match = pattern.exec(output.trim());
   if (!match) {
     return false;
@@ -35,7 +35,7 @@ export async function checkCliVersion(
   if (version.kind === "failed") {
     return processFailure(version);
   }
-  return version.code === 0 && isSupportedVersion(version.stdout, pattern, minimum)
+  return version.code === 0 && supportsCliVersion(version.stdout, pattern, minimum)
     ? null
     : { status: "cli-unsupported" };
 }

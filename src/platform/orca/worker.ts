@@ -1,57 +1,28 @@
 import type { OrcaWorkerApi } from "orca/worker";
 
-import { type ReadinessSnapshot, isCheckInput } from "@/contracts/readiness";
+import { intervalSetting, providerSettings } from "@/constants/preferences";
 import type { Readiness, ReadinessHost } from "@/features/readiness";
-import { type ProviderId, providerIds } from "@/providers/types";
+
+import { openAgents } from "./open-agents";
+import { providerPreferenceSchema, readProviderPreferences } from "./preferences";
+import { agentsTooltip, formatAgents, formatWarmupStatus } from "./status-bar";
 
 export type { OrcaWorkerApi };
 
 const bindingKey = "codex.binding.v1";
-const attentionStatuses = [
-  "cli-missing",
-  "cli-unsupported",
-  "profile-unavailable",
-  "signed-out",
-  "profile-changed",
-  "unavailable"
-];
-
-function setting(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
-}
-
-function updateStatusBar(orca: OrcaWorkerApi, snapshot: ReadinessSnapshot, signal: AbortSignal): void {
-  const statuses = providerIds.map((id) => snapshot.providers[id].status);
-  const attention = statuses.some((status) => attentionStatuses.includes(status));
-  const text = statuses.includes("checking")
-    ? "Warmup: Checking"
-    : attention
-      ? "Warmup: Attention"
-      : statuses.includes("ready") || statuses.includes("signed-in-unverified")
-        ? "Warmup: Checked"
-        : "Warmup";
-  void orca.host
-    .call("statusBar.update", { id: "readiness", text, tone: attention ? "warning" : "neutral" }, { signal })
-    .catch(() => {
-      if (!signal.aborted) {
-        orca.log(JSON.stringify({ event: "status_bar.update", level: "warn", outcome: "unavailable" }));
-      }
-    });
-}
 
 export function createOrcaReadinessHost(orca: OrcaWorkerApi) {
   const host: ReadinessHost = {
-    async readProfiles(signal) {
-      const { settings } = await orca.host.call("settings.get", {}, { signal });
-      const readProfile = (provider: ProviderId) => ({
-        directory: setting(settings[`${provider}Profile`]),
-        executable: setting(settings[`${provider}Executable`])
-      });
-      return { codex: readProfile("codex"), claude: readProfile("claude") };
-    },
-    publish(snapshot, signal) {
-      orca.panels.post("warmup.changed", snapshot);
-      updateStatusBar(orca, snapshot, signal);
+    publish(state, signal) {
+      const view = formatAgents(state);
+      orca.panels.post("warmup.agentsChanged", view);
+      void orca.host
+        .call("statusBar.update", { id: "readiness", ...formatWarmupStatus(view) }, { signal })
+        .catch(() => {
+          if (!signal.aborted) {
+            orca.log(JSON.stringify({ event: "status_bar.update", level: "warn", outcome: "unavailable" }));
+          }
+        });
     },
     log(event) {
       orca.log(JSON.stringify(event));
@@ -67,32 +38,113 @@ export function createOrcaReadinessHost(orca: OrcaWorkerApi) {
     }
   };
 
-  function attach(readiness: Readiness): () => void {
+  async function readInterval(signal: AbortSignal): Promise<unknown> {
+    const { settings } = await orca.host.call("settings.get", {}, { signal });
+    return settings[intervalSetting];
+  }
+
+  async function readEnabled(signal: AbortSignal) {
+    const { settings } = await orca.host.call("settings.get", {}, { signal });
+    return readProviderPreferences(settings);
+  }
+
+  function logProviderSettings(): void {
+    orca.log(JSON.stringify({ event: "providers.settings", level: "warn", outcome: "unavailable" }));
+  }
+
+  function logPolling(reason: "settings" | "check"): void {
+    orca.log(JSON.stringify({ event: "warmup.poll", level: "warn", outcome: "unavailable", reason }));
+  }
+
+  async function resetStatusBar(): Promise<void> {
+    const signal = AbortSignal.timeout(250);
+    await orca.host
+      .call(
+        "statusBar.update",
+        { id: "readiness", text: "Warmup", tooltip: agentsTooltip, tone: "neutral" },
+        { signal }
+      )
+      .catch(() => undefined);
+  }
+
+  function attach(
+    readiness: Readiness,
+    reloadInterval: () => void,
+    canAccessClaude: (signal: AbortSignal) => Promise<boolean>
+  ): () => void {
+    let pending: AbortController | undefined;
+    const lifetime = new AbortController();
+
+    function applyProvider(provider: keyof typeof providerSettings, enabled: boolean): void {
+      if (readiness.setEnabled(provider, enabled) && enabled) {
+        void readiness.check({ provider }, lifetime.signal);
+      }
+    }
+
+    function refreshProviders(): void {
+      pending?.abort();
+      const current = new AbortController();
+      pending = current;
+      const signal = AbortSignal.any([current.signal, lifetime.signal, AbortSignal.timeout(3000)]);
+      void readEnabled(signal).then(
+        (providers) => {
+          if (signal.aborted) return;
+          applyProvider("codex", providers.codex);
+          applyProvider("claude", providers.claude);
+        },
+        () => {
+          if (!current.signal.aborted && !lifetime.signal.aborted) logProviderSettings();
+        }
+      );
+    }
+
     const settingsListener = orca.settings.onDidChange(({ key }) => {
-      const provider = providerIds.find((id) => key === `${id}Profile` || key === `${id}Executable`);
-      if (provider) {
-        readiness.profileChanged(provider);
+      if (key === intervalSetting) reloadInterval();
+      if (key === providerSettings.codex || key === providerSettings.claude) refreshProviders();
+    });
+    refreshProviders();
+    const snapshot = orca.panels.handle("warmup.agents", () => formatAgents(readiness.read()));
+    const claudeAccess = orca.panels.handle("warmup.claudeAccess", (_input, { signal }) =>
+      canAccessClaude(AbortSignal.any([signal, lifetime.signal]))
+    );
+    const panelCheck = orca.panels.handle("warmup.check", async (_input, { signal }) => {
+      if (!signal.aborted) await readiness.checkBoth();
+      return null;
+    });
+    const setProvider = orca.panels.handle("warmup.setProvider", async (input, { signal }) => {
+      const preference = providerPreferenceSchema.safeParse(input);
+      if (!preference.success) throw Object.assign(new Error("Invalid provider setting."), { code: "invalid_params" });
+      const { provider, enabled } = preference.data;
+      await orca.host.call("settings.set", { key: providerSettings[provider], value: enabled }, { signal });
+      pending?.abort();
+      applyProvider(provider, enabled);
+      refreshProviders();
+      return null;
+    });
+    const open = orca.commands.register("warmup.open", async (_args, { signal }) => {
+      if (!(await openAgents(signal)) && !signal.aborted) {
+        orca.log(JSON.stringify({ event: "agents.open", level: "warn", outcome: "unavailable" }));
+        throw new Error("Could not open Warmup in this Orca window.");
       }
     });
-    const readHandler = orca.panels.handle("warmup.state", () => readiness.read());
-    const checkHandler = orca.panels.handle("warmup.check", (input, { signal }) => {
-      if (!isCheckInput(input)) {
-        throw Object.assign(new Error("Select a supported provider."), { code: "invalid_params" });
-      }
-      return readiness.check(input, signal);
-    });
-    const checkCommand = orca.commands.register("warmup.check", async (_args, { signal }) => {
-      return (await readiness.checkConfigured(signal))
-        ? "Readiness checks finished. Open Warmup for the results."
-        : "Set a profile directory in Settings → Plugins → Warmup.";
+    const check = orca.commands.register("warmup.check", (_args, { signal }) => readiness.checkBoth(signal));
+    const confirm = orca.commands.register("warmup.confirmCodex", async (_args, { signal }) => {
+      return (await readiness.confirmCodex(signal))
+        ? "Codex sign-in confirmed."
+        : "Warmup could not confirm a pending Codex sign-in. Check Codex readiness again.";
     });
     return () => {
+      lifetime.abort();
       settingsListener.dispose();
-      readHandler.dispose();
-      checkHandler.dispose();
-      checkCommand.dispose();
+      snapshot.dispose();
+      claudeAccess.dispose();
+      panelCheck.dispose();
+      setProvider.dispose();
+      open.dispose();
+      check.dispose();
+      confirm.dispose();
     };
   }
 
-  return { host, attach };
+  return { host, attach, readInterval, readEnabled, logPolling, logProviderSettings, resetStatusBar };
 }

@@ -20,7 +20,10 @@ test.each([
     return { kind: "exited", code, stdout: JSON.stringify(status) };
   };
 
-  await expect(probeClaudeProfile(profile, signal, run)).resolves.toEqual({ status: expected });
+  await expect(probeClaudeProfile(profile, signal, run)).resolves.toEqual({
+    status: expected,
+    usage: { status: "unknown", reason: "unsupported" }
+  });
 });
 
 test("Claude rejects malformed auth status responses", async () => {
@@ -29,7 +32,10 @@ test("Claude rejects malformed auth status responses", async () => {
       ? { kind: "exited", code: 0, stdout: "2.1.268 (Claude Code)" }
       : { kind: "exited", code: 0, stdout: "{}" };
 
-  await expect(probeClaudeProfile(profile, signal, run)).resolves.toEqual({ status: "unavailable" });
+  await expect(probeClaudeProfile(profile, signal, run)).resolves.toEqual({
+    status: "unavailable",
+    usage: { status: "unknown", reason: "unsupported" }
+  });
 });
 
 test.each([
@@ -42,5 +48,22 @@ test.each([
   };
 
   const result = await probeClaudeProfile(profile, signal, run);
-  expect(result.status).toBe(expected);
+  expect(result).toEqual({
+    status: expected,
+    usage: { status: "unknown", reason: "unsupported" }
+  });
+});
+
+test("Claude returns unsupported usage when the readiness probe is canceled", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  const run: typeof runProcess = async () => {
+    throw new Error("A canceled probe must not start a process");
+  };
+
+  await expect(probeClaudeProfile(profile, controller.signal, run)).resolves.toEqual({
+    status: "canceled",
+    reason: "canceled",
+    usage: { status: "unknown", reason: "unsupported" }
+  });
 });

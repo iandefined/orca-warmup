@@ -1,13 +1,21 @@
 import { homedir } from "node:os";
 import { win32 } from "node:path";
 
-import { isRecord } from "@/contracts/json";
+import { z } from "zod";
+
 import { type LocalProfile, type ProcessResult, resolveProfile, runProcess } from "@/platform/process";
 import { checkCliVersion, processFailure } from "@/providers/cli";
 import type { ProbeResult, ProfileSettings } from "@/providers/types";
+import type { UsageReading } from "@/types/usage";
 
+const authStatusSchema = z.object({ loggedIn: z.boolean(), configDirectory: z.string() });
 const versionPattern = /^(\d+)\.(\d+)\.(\d+)(\S*) \(Claude Code\)$/;
 const minimumVersion = [2, 1, 268] as const;
+const unsupportedUsage: UsageReading = { status: "unknown", reason: "unsupported" };
+
+function withUnsupportedUsage(result: ProbeResult): ProbeResult {
+  return { ...result, usage: unsupportedUsage };
+}
 
 function authStatus(result: ProcessResult, directory: string): ProbeResult {
   if (result.kind === "failed") {
@@ -21,28 +29,49 @@ function authStatus(result: ProcessResult, directory: string): ProbeResult {
     return { status: "unavailable" };
   }
 
-  if (!isRecord(response) || typeof response.loggedIn !== "boolean" || typeof response.configDirectory !== "string") {
+  const parsed = authStatusSchema.safeParse(response);
+  if (!parsed.success) {
     return { status: "unavailable" };
   }
-  if (win32.normalize(response.configDirectory) !== directory) {
+  if (win32.normalize(parsed.data.configDirectory) !== directory) {
     return { status: "profile-unavailable" };
   }
-  if (result.code === 1 && !response.loggedIn) {
+  if (result.code === 1 && !parsed.data.loggedIn) {
     return { status: "signed-out" };
   }
-  return { status: result.code === 0 && response.loggedIn ? "signed-in-unverified" : "unavailable" };
+  return { status: result.code === 0 && parsed.data.loggedIn ? "signed-in-unverified" : "unavailable" };
+}
+
+function resolveClaudeProfile(settings: ProfileSettings) {
+  return resolveProfile("claude", settings, { extraDirectories: [win32.join(homedir(), ".local", "bin")] });
+}
+
+function checkClaudeVersion(profile: LocalProfile, signal: AbortSignal, run: typeof runProcess) {
+  return checkCliVersion(
+    profile.executable,
+    { variable: "CLAUDE_CONFIG_DIR", directory: profile.directory },
+    signal,
+    run,
+    versionPattern,
+    minimumVersion
+  );
+}
+
+export async function canAccessClaude(settings: ProfileSettings, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return false;
+  const resolution = await resolveClaudeProfile(settings);
+  if (signal.aborted || resolution.kind !== "resolved") return false;
+  return (await checkClaudeVersion(resolution.profile, signal, runProcess)) === null && !signal.aborted;
 }
 
 export async function checkClaudeReadiness(settings: ProfileSettings, signal: AbortSignal): Promise<ProbeResult> {
   if (signal.aborted) {
-    return { status: "canceled", reason: "canceled" };
+    return withUnsupportedUsage({ status: "canceled", reason: "canceled" });
   }
 
-  const resolution = await resolveProfile("claude", settings, {
-    extraDirectories: [win32.join(homedir(), ".local", "bin")]
-  });
+  const resolution = await resolveClaudeProfile(settings);
   if (resolution.kind !== "resolved") {
-    return { status: resolution.kind };
+    return withUnsupportedUsage({ status: resolution.kind });
   }
   return probeClaudeProfile(resolution.profile, signal);
 }
@@ -53,30 +82,24 @@ export async function probeClaudeProfile(
   run: typeof runProcess = runProcess
 ): Promise<ProbeResult> {
   if (signal.aborted) {
-    return { status: "canceled", reason: "canceled" };
+    return withUnsupportedUsage({ status: "canceled", reason: "canceled" });
   }
 
-  const processProfile = { variable: "CLAUDE_CONFIG_DIR", directory: profile.directory } as const;
-  const version = await checkCliVersion(
-    profile.executable,
-    processProfile,
-    signal,
-    run,
-    versionPattern,
-    minimumVersion
-  );
+  const version = await checkClaudeVersion(profile, signal, run);
   if (version) {
-    return version;
+    return withUnsupportedUsage(version);
   }
 
-  return authStatus(
-    await run({
-      executable: profile.executable,
-      args: ["auth", "status"],
-      profile: processProfile,
-      signal,
-      timeoutMs: 5000
-    }),
-    profile.directory
+  return withUnsupportedUsage(
+    authStatus(
+      await run({
+        executable: profile.executable,
+        args: ["auth", "status"],
+        profile: { variable: "CLAUDE_CONFIG_DIR", directory: profile.directory },
+        signal,
+        timeoutMs: 5000
+      }),
+      profile.directory
+    )
   );
 }

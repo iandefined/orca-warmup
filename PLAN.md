@@ -1,9 +1,9 @@
 # Orca Warmup: implementation plan
 
-Status: M1.5 architecture foundation implemented
+Status: Windows desktop build
 Target: Windows desktop first; Claude Code and Codex at MVP parity
 Stack: TypeScript, Orca native plugin runtime, Vite+ with pnpm
-Last reviewed: 2026-12-11
+Last reviewed: 2026-12-12
 Repository: `orca-warmup`
 Plugin display name: Warmup
 Manifest ID: `warmup` (Orca reserves the `orca-` prefix)
@@ -20,22 +20,20 @@ Reuse Orca's account, usage and execution infrastructure wherever its public int
 
 ## 2. MVP scope
 
-| Feature                              | Priority               | Acceptance condition                                                                                                                                                                  |
-| ------------------------------------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Codex and Claude Code adapters       | P0                     | Both providers work independently; one failing does not disable the other.                                                                                                            |
-| Windows native runtime               | P0                     | Works with supported local CLI installations without requiring WSL.                                                                                                                   |
-| Local profile selection              | P0                     | One explicitly configured native CLI profile per provider. Verify the profile and account where supported. Claude can report profile authentication with account identity unverified. |
-| Usage information                    | P0                     | Displays available five-hour and weekly windows, timestamps and freshness; unavailable data is shown as unknown.                                                                      |
-| Manual readiness check               | P0                     | Explicit action, clear outcome, no inference required.                                                                                                                                |
-| Manual warm-up                       | Deferred, policy-gated | Add only after the provider-specific release gate passes.                                                                                                                             |
-| Startup and daily scheduling         | P0                     | Opt-in readiness checks and notifications per provider profile while Orca is running.                                                                                                 |
-| Reset-aware monitoring               | P0                     | Reports changes observed across fresh, comparable usage snapshots. A displayed reset time is an estimate.                                                                             |
-| Reset-triggered warm-up              | Conditional            | Only after provider-specific policy and behavior verification; otherwise notify the user.                                                                                             |
-| Persistent background worker         | P0                     | Works with panel closed and window minimized; stops cleanly on disable or exit.                                                                                                       |
-| Native UI                            | P0                     | Compact panel, status bar item, commands and settings using documented Orca components.                                                                                               |
-| Multiple saved accounts per provider | P1                     | Supported only through reliable account identity and isolation.                                                                                                                       |
-| WSL, macOS, Linux                    | P1                     | Design portable boundaries now; verify each environment separately later.                                                                                                             |
-| Additional providers                 | P2                     | Add an adapter without changing scheduling or UI core.                                                                                                                                |
+| Feature                              | Priority               | Acceptance condition                                                                                     |
+| ------------------------------------ | ---------------------- | -------------------------------------------------------------------------------------------------------- |
+| Codex and Claude Code adapters       | P0                     | Both providers work independently; one failing does not disable the other.                               |
+| Windows native runtime               | P0                     | Works with supported local CLI installations without requiring WSL.                                      |
+| Default local profiles               | P0                     | Use each provider's standard Windows home without setup. Verify Codex identity before attributing usage. |
+| Usage information                    | P0                     | Show available five-hour and weekly Codex usage in Warmup.                                               |
+| Manual readiness check               | P0                     | Explicit action, clear outcome, no inference required.                                                   |
+| Manual warm-up                       | Deferred, policy-gated | Add only after the provider-specific release gate passes.                                                |
+| Automatic readiness checks           | P0                     | Check enabled providers at activation and at the configured interval while Orca is running.              |
+| Persistent background worker         | P0                     | Works with panel closed and window minimized; stops cleanly on disable or exit.                          |
+| Native UI                            | P0                     | A bottom status-bar item opens Warmup with provider switches and one shared interval.                    |
+| Multiple saved accounts per provider | P1                     | Supported only through reliable account identity and isolation.                                          |
+| WSL, macOS, Linux                    | P1                     | Design portable boundaries now; verify each environment separately later.                                |
+| Additional providers                 | P2                     | Add an adapter without changing scheduling or UI core.                                                   |
 
 ### Non-goals
 
@@ -123,7 +121,7 @@ Keep Windows-compatible scripts; use Node for filesystem/process tasks where she
 ### TypeScript and formatting
 
 - Enable strict TypeScript and use precise domain types. Prefer `type` aliases, inline type imports, exhaustive discriminated unions and explicit error outcomes. Avoid explicit `any`, broad assertions, and suppression directives that hide real errors.
-- Validate untrusted protocol responses, persisted settings and worker/panel messages at the owning I/O boundary. Use Zod if a runtime schema library is needed; reuse generated host contracts where sufficient. Keep a schema beside its consumer until reuse justifies extracting it.
+- Use Zod to validate untrusted protocol responses, persisted settings and worker/panel messages at the owning I/O boundary. Infer types from schemas when the schema owns the shape, and keep internal state types local where practical.
 - Configure 120-column formatting, double quotes, semicolons, no trailing commas, sorted imports and sorted package metadata. Preserve Markdown code samples rather than reformatting embedded examples. Use React correctness and accessibility lint rules only if the chosen panel runtime supports them.
 - Use `./` for adjacent modules and a verified internal alias for non-adjacent imports when supported by Orca, TypeScript and tests. Avoid deep parent traversal and imports into another owner's private implementation. Use `index.ts` for actual public boundaries, not a barrel in every folder.
 
@@ -159,24 +157,24 @@ Keep Windows-compatible scripts; use Node for filesystem/process tasks where she
 
 ### Host-first, adapter-second
 
-Reuse Orca's worker lifecycle, native components, settings, storage and notifications. The 1.4.299 Plugin Host API exposes neither managed-account binding nor cached quota reads. An upstream read-only account and quota API would let us adopt those capabilities later.
+Reuse Orca's worker lifecycle, status bar, settings, and storage. The 1.4.299 Plugin Host API exposes neither managed-account binding nor cached quota reads.
 
-| Concern           | Preferred integration                                                                      | Fallback                                                                           |
-| ----------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| Account discovery | One user-selected native CLI profile per provider                                          | Show an unverified or unavailable state if the CLI cannot establish the binding    |
-| Codex usage       | Version-checked Codex App Server `account/rateLimits/read` on the selected ChatGPT profile | Show unknown on unavailable or unbound data                                        |
-| Claude usage      | Show unknown in the MVP                                                                    | Consider a public Orca cache or consented status-line integration after MVP        |
-| Execution         | Local CLI for readiness and eligible usage checks                                          | Keep inference absent until a provider passes its release gate                     |
-| Scheduling        | Orca resident worker                                                                       | Show the last check and reconcile on the next activation if the worker was stopped |
-| Persistence       | Plugin-owned storage                                                                       | No separate database                                                               |
-| UI                | Native panel, commands, status bar                                                         | Minimal supported Orca components                                                  |
+| Concern           | Preferred integration                                                                      | Fallback                                                                        |
+| ----------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| Account discovery | Each provider's standard per-user Windows home                                             | Show an unverified or unavailable state if the CLI cannot establish the binding |
+| Codex usage       | Version-checked Codex App Server `account/rateLimits/read` on the selected ChatGPT profile | Show unknown on unavailable or unbound data                                     |
+| Claude usage      | Show unknown in the MVP                                                                    | Consider a public Orca cache or consented status-line integration after MVP     |
+| Execution         | Local CLI for readiness and eligible usage checks                                          | Keep inference absent until a provider passes its release gate                  |
+| Scheduling        | Orca resident worker                                                                       | Check again on activation after a restart                                       |
+| Persistence       | Plugin-owned storage                                                                       | No separate database                                                            |
+| UI                | Orca status bar and commands                                                               |                                                                                 |
 
 The status bar contribution keeps the worker resident during ordinary operation. Orca's agent launch and automation APIs create agent sessions in workspaces, and their contracts cannot bind the selected CLI profile. Keep all Warmup schedules in the worker.
 
 ### Components
 
 ```text
-Native Orca panel / status bar / commands
+Orca status bar / commands
                   |
               Worker
                   |
@@ -191,24 +189,25 @@ Native Orca panel / status bar / commands
        Supported local runtime
 ```
 
-Keep provider I/O in adapters, policy and orchestration in the coordinator, persistence in a small storage boundary, and UI as a projection of worker state. No background scheduling in the panel renderer.
+Keep provider I/O in adapters, policy and orchestration in the coordinator, and persistence and status-bar formatting in the Orca boundary.
 
 ### Source ownership
 
 ```text
 src/
-  worker.ts, panel.tsx    Orca entrypoints
-  contracts/              Readiness snapshots, requests and JSON validation
+  worker.ts                Orca composition root
+  types/                   Shared readiness, usage and panel data
+  constants/               Shared preferences and defaults
   features/readiness/     Readiness coordination and Codex account binding
+  features/scheduling/    Shared provider interval timer
   providers/              Provider contracts, CLI support, Codex and Claude adapters
-  platform/orca/          Settings, storage, commands and panel messaging
-  platform/process/       Native executable resolution and child process lifecycle
-  ui/readiness/           Panel state and rendering
+  platform/orca/          Settings, storage, commands and status bar
+  platform/process/       Native executable resolution, launcher build and child process lifecycle
 ```
 
 Keep new behavior with the capability that owns it. Add a public entrypoint when another module needs the capability. [AGENTS.md](AGENTS.md) records the import and ownership rules.
 
-## 6. Shared contracts
+## 6. Shared data and provider interfaces
 
 Define only the contracts required by the two implementations. The following is a design sketch, not a claim about Orca's API.
 
@@ -261,7 +260,7 @@ Use Unix milliseconds internally. Normalize seconds and milliseconds at provider
 ### Codex
 
 - Detect the installed executable and its supported version. Check authentication using supported CLI or App Server interfaces.
-- Use the documented experimental App Server stdio JSON-RPC protocol for `account/read` with token refresh disabled and `account/rateLimits/read`. The installed CLI 0.174.0 generated both schemas. Verify the supported response contract at runtime and keep unknown as the fallback.
+- Use the documented App Server stdio JSON-RPC protocol for `account/read` with token refresh disabled and `account/rateLimits/read`. The installed CLI 0.174.0 generated the schemas, including experimental workspace routing metadata. Require the selected profile's built-in OpenAI provider and an effective ChatGPT origin matching its reported workspace. Keep unknown as the fallback when a supported response cannot establish that scope.
 - Handle multiple limit buckets and absent/nullable windows. Normalize timestamps, rate-limit notifications and errors without assuming a single model or plan.
 - Bind operations to an explicitly configured `CODEX_HOME`. Require a matching ChatGPT identity before attribution. A user ID and the usage account ID describe different scopes. When the usage ID is available, verify it against the selected workspace binding and invalidate samples on account changes. A missing or ambiguous scope leaves usage unknown.
 - If inference is approved, use a supported bounded non-interactive execution path. Do not add custom OAuth, API-key fallback, private usage endpoints or unrestricted sandbox settings.
@@ -278,46 +277,23 @@ Use Unix milliseconds internally. Normalize seconds and milliseconds at provider
 
 ### Windows runtime
 
-Use one shared process boundary for the providers. Support resolved native executables first. Add npm shim support only after verifying argument handling and cancellation without shell interpolation. Use structured arguments and a dedicated non-project working directory. Bound output and runtime, cancel child processes on shutdown, and pass an explicit environment that excludes credential, endpoint and provider overrides. WSL requires separate verification after MVP.
+Use one shared process boundary for the providers. Support resolved native executables first. Add npm shim support only after verifying argument handling and cancellation without shell interpolation. Use structured arguments and a dedicated non-project working directory. Bound output and runtime, cancel child processes on shutdown, and pass an explicit environment that excludes credential, endpoint and provider overrides. The packaged Windows launcher assigns the CLI to a kill-on-close Job Object during process creation. It reaps descendants after normal CLI exit and when the worker dies. WSL requires separate verification after MVP.
 
 ## 8. Lifecycle, scheduling and persistence
 
-Each provider profile supports Off, Monitor, and Scheduled readiness. Default to Off until the user configures a profile. Startup and daily checks are opt-in and perform readiness or available usage checks without inference.
+The Orca worker checks enabled providers on activation and every configured number of minutes. The default is five minutes. Changing the interval rearms the timer without triggering an extra check. The worker skips elapsed ticks during an active scheduled check and avoids catch-up bursts.
 
-- Startup: restore settings and run the opted-in readiness check on worker activation. That includes enable, app startup and the first demand after an explicit worker restart.
-- Daily scheduling: store a wall-clock time and IANA timezone. Run once per local date, choosing the earlier occurrence on a repeated hour and skipping a nonexistent time. Skip missed daily slots after sleep or a restart. Persist the last processed local date per schedule to avoid replay when the clock moves backward.
-- Reset observation: monitor supported usage snapshots and display observed reset events. Any reset-triggered inference remains disabled unless separately approved and verified for that provider. Never use an unknown or stale quota window as authorization to execute.
-- Runtime: one active operation per profile. Use a worker-level abort controller and clean up timers, listeners and child processes in `deactivate`. Orca waits up to two seconds. An explicit Orca worker restart stops the worker until a command or panel request starts it again. An app restart starts an enabled resident worker automatically.
-- Failures: respect server restrictions and `Retry-After` where available. Back off metadata polling on errors; do not automatically retry failed or ambiguous inference. Never switch to another account or payment method on exhaustion.
-- App closure: no execution guarantee while Orca is closed. Document how users may independently configure Orca to launch at login; do not install OS tasks.
+Allow one active check per provider. In `deactivate`, abort work, clear timers, dispose of listeners, and reset the status-bar item. An explicit worker restart waits for a command. App startup activates the enabled resident worker.
 
-Persist a versioned record containing account selections, settings, last observed snapshots (if needed), last operation outcome, schedule metadata and a bounded recent history. No tokens, raw CLI output, prompts containing user data or full environment dumps. Store only what the UI needs; use plugin-owned storage and validate data on load.
-
-Record an operation intent before an approved inference request and its outcome afterward; interrupted/ambiguous execution must remain unknown rather than being replayed on restart. Treat clock jumps, sleep and worker restarts as expected lifecycle events.
+Persist the versioned Codex account binding in plugin-owned storage. Keep usage snapshots in memory. Checks use supported readiness and quota metadata paths without inference.
 
 ## 9. UI and product behavior
 
-Use Orca-native styling and components. Do not recreate the main usage dashboard. The panel should answer: which providers/accounts are enabled, what is their current readiness, when was usage last observed, what is configured, and what happened last?
+Use one compact item in the bottom Orca status bar. Show available five-hour usage in the item and use the tooltip **Click to see provider usage and status.** Click to open **Warmup**. The worker opens its HTML panel through the bundled Orca CLI and uses `ORCA_USER_DATA_PATH`, available since Orca 1.4.299, to target its desktop profile.
 
-```text
-Warmup                               [Refresh]
+Warmup shows readiness and available usage for enabled providers with a detected sign-in. **Warm Up Now** checks enabled providers without inference. **Settings** shows switches for both providers and the shared **Warm up interval**. A disabled provider is excluded from manual and scheduled checks. Explicitly enabling a provider runs a readiness check.
 
-Codex           [profile selector]   Ready
-5-hour:  12%    Resets in 3h 42m
-Weekly:  34%    Updated 30s ago
-Mode: Off / Monitor / Scheduled
-[Check readiness]
-
-Claude Code     [profile selector]   Signed in
-5-hour: Unknown  Weekly: Unknown
-Mode: Off / Monitor / Scheduled
-[Check readiness]
-
-Settings: startup, local schedule, notifications
-Recent activity: time, provider, outcome
-```
-
-Illustrative values only. Open the native panel from Orca's sidebar and edit settings from Orca's plugin settings. Use the status bar for a compact summary and bind it to the readiness command if appropriate. Show CLI missing, signed out, unverified profile, account mismatch, unknown or stale usage, limits reached, and cancellation when applicable.
+If the Codex binding changes, withhold usage until the user verifies the account and runs **Warmup: Confirm Codex sign-in**. The worker rechecks the candidate before accepting it.
 
 ## 10. Implementation milestones
 
@@ -353,30 +329,46 @@ Exit requires review before M2.
 
 ### M2: Provider usage adapters
 
-- [ ] Implement Codex usage through the version-checked App Server.
-- [ ] Show unknown Claude usage and document the session dependency of the status line.
-- [ ] Normalize windows, timestamps, freshness and errors.
-- [ ] Display source, last observation time and unknown/stale states.
+- [x] Implement Codex usage through the version-checked App Server.
+- [x] Show unknown Claude usage and document the session dependency of the status line.
+- [x] Normalize windows, timestamps, freshness and errors.
+- [x] Display source, last observation time and unknown/stale states.
+
+The packaged plugin passed a Windows smoke test in Orca 1.4.299 with isolated provider fixtures. The panel displayed Codex usage and Claude readiness independently. An unconfirmed Codex identity change made no quota request. Confirming the change restored usage.
+
+The approved signed-in Windows check passed with Orca 1.4.305 and Codex 0.174.0. The packaged worker returned verified readiness and fresh App Server usage with two reported windows.
 
 Exit requires a successful Windows Codex usage check with a separately approved test profile, or a documented decision to ship without live Codex usage. Claude readiness and unknown usage must appear independently.
 
 ### M3: Readiness, scheduling and approved execution
 
-- [ ] Implement manual readiness checks and independent account configuration.
-- [ ] Implement startup/daily schedule and sleep/restart reconciliation using the selected scheduling authority.
-- [ ] Add reset notifications and bounded activity history.
-- [ ] Document the disabled inference capabilities and their provider-specific gates.
-- [ ] Handle cancellation, duplicate checks, unavailable usage and worker cleanup.
+- [x] Implement manual readiness checks and independent account configuration.
+- [x] Implement startup/daily schedule and sleep/restart reconciliation using the selected scheduling authority.
+- [x] Add reset notifications and bounded activity history.
+- [x] Document the disabled inference capabilities and their provider-specific gates.
+- [x] Handle cancellation, duplicate checks, unavailable usage and worker cleanup.
+
+Windows Orca 1.4.305 fixtures ran both opted-in startup checks and a Codex daily check with the panel closed. The second Codex sample recorded one observed reset. An explicit worker restart waited for demand, restored history and left the processed daily slot unchanged. Orca host tests verified notification routing. Unit tests covered clock correction, missed slots, daylight saving transitions and cancellation.
 
 Exit requires working startup and daily readiness checks, missed-slot handling, reset notifications when observable, and clean shutdown.
 
 ### M4: Verification and packaging
 
-- [ ] Run targeted unit tests and plugin host validation.
-- [ ] Verify the integrated plugin in an actual Windows Orca installation. Cover panel closure, minimize, disable, app restart and demand-driven activation after an explicit worker restart.
+- [x] Run targeted unit tests and plugin host validation.
+- [x] Verify the integrated plugin in an actual Windows Orca installation. Cover panel closure, minimize, disable, app restart and demand-driven activation after an explicit worker restart.
 - [ ] Verify no unexpected billing/account selection or project side effects using explicitly authorized test accounts.
-- [ ] Complete README, compatibility matrix, privacy notes, policy limitations, license notices and installation instructions.
-- [ ] Validate the source distribution independently of the development folder and install it locally using the documented Orca folder or Git installation flow.
+- [x] Complete README, compatibility matrix, privacy notes, policy limitations, license notices and installation instructions.
+- [x] Validate the source distribution independently of the development folder and install it locally using the documented Orca folder or Git installation flow.
+
+On Windows 11 x64, a clean source copy built and validated the package independently of the development checkout. A folder install in Orca 1.4.305 ran both startup checks and one daily Codex fixture check while minimized with the panel closed. Opening the panel started the worker after an explicit worker restart. Restarting Orca started one new startup check. Disabling the installed plugin during a fixture check ended both the provider and its descendant.
+
+The installed Windows package reported signed-out readiness independently for native Codex 0.174.0 and Claude Code 2.1.268 using empty profiles. M2 separately verified the approved signed-in Codex profile. M4 used empty profiles and fixtures for all additional provider checks.
+
+The folder build is ready for local use on the verified Orca version. Launching the extracted Orca 1.4.248 distribution was blocked by the execution approval review, so 1.4.248 is a manifest floor only. Public release remains pending compatibility verification, an approved signed-in Claude check and a distribution license.
+
+### Status-bar refactor
+
+An isolated folder install in Orca 1.4.305 showed one status-bar item and ran Codex from its default home at startup and again at the configured one-minute interval. Claude Code waited for a manual check. This refactor supersedes the setup panel, daily schedule, and notification UI from earlier milestones.
 
 Exit: clean local install, verified lifecycle, transparent per-provider limitations, and release decision. Do not claim actual window activation without measured evidence.
 
@@ -388,15 +380,15 @@ Multiple Orca-managed accounts, WSL support, macOS/Linux, more providers, richer
 
 Keep the suite focused on behavior with real failure modes. Put Vitest `<source>.unit.ts` files in the nearest `src/**/__tests__/` directory and configure the unit lane in `vite.config.ts`. Reserve `*.test.ts(x)` for Orca's test runner, which discovers those files recursively. Use representative sanitized protocol fixtures, a fake clock and process-boundary fakes. Avoid routine snapshots, broad framework mocks, a shared fixture framework and a separate browser test stack.
 
-| Area             | Essential coverage                                                                                    |
-| ---------------- | ----------------------------------------------------------------------------------------------------- |
-| Codex parsing    | Missing fields, multiple buckets, correct timestamps, malformed response, provider restriction        |
-| Claude readiness | Missing CLI, signed out, mismatched config directory, unverified account, unknown usage               |
-| Account safety   | Missing profile, changed identity, mismatched runtime, no silent fallback                             |
-| Scheduling       | Startup disabled by default, one run per local date, missed schedule, clock change, sleep and restart |
-| Process boundary | Missing binary, timeout, cancellation, bounded output, structured arguments, child cleanup            |
-| Persistence      | Restart, invalid schema, interrupted operation and bounded history                                    |
-| Worker lifecycle | Panel closed, minimized, disable/restart, capability denial                                           |
+| Area             | Essential coverage                                                                             |
+| ---------------- | ---------------------------------------------------------------------------------------------- |
+| Codex parsing    | Missing fields, multiple buckets, correct timestamps, malformed response, provider restriction |
+| Claude readiness | Missing CLI, signed out, mismatched config directory, unverified account, unknown usage        |
+| Account safety   | Missing profile, changed identity, mismatched runtime, no silent fallback                      |
+| Scheduling       | Startup, interval changes, no overlap or catch-up, shutdown                                    |
+| Process boundary | Missing binary, timeout, cancellation, bounded output, structured arguments, child cleanup     |
+| Persistence      | Restart, invalid schema and changed account binding                                            |
+| Worker lifecycle | Status bar, minimized, disable/restart, capability denial                                      |
 
 Use actual provider integration checks only when explicitly authorized, bounded and consistent with provider terms. Do not send inference in normal CI or unit tests. Verify real provider reset behavior separately from process success; if the effect cannot be reliably established, report it as unverified.
 
@@ -423,10 +415,10 @@ Use the scaffold command only for a new directory; for an existing repository, u
 
 - [ ] Claude Code and Codex are both implemented as first-class providers.
 - [ ] The plugin works natively on Windows, with documented tested versions.
-- [ ] The worker persists while Orca is running and the panel is closed; disabling it stops work.
-- [ ] Profile selection is explicit. The UI identifies where account binding is verified or unavailable.
+- [ ] The worker persists while Orca is running and stops on disable.
+- [ ] Default profiles work without setup. A changed Codex binding requires account confirmation.
 - [ ] Available usage windows, freshness and errors are accurately represented.
-- [ ] Manual readiness, startup/daily scheduling and reset monitoring are functional.
+- [ ] Manual readiness and automatic checks for enabled providers at the configured interval are functional.
 - [ ] Both providers support readiness without inference. The README records the evidence required to enable inference separately.
 - [ ] No custom credential management, private endpoint dependency, silent billing fallback or limit evasion.
 - [ ] Targeted Vite+ tests, `vp run check` (including Fallow) and Orca validation pass; real Windows smoke checks are recorded.
@@ -489,4 +481,6 @@ At the end of each milestone, report implemented behavior, subagent roles and co
 
 ## 14. Remaining verification
 
-M0 verified the Windows worker lifecycle on Orca 1.4.299 and checked the installed Codex protocol schemas. M1 ran the worker against a native Codex executable with a signed-out profile and checked identity changes with a fixture. Cancellation stopped an active Windows process tree in a fixture. A detached descendant that survives its parent remains a release blocker for process cleanup. The documented Orca floor of 1.4.248 needs a compatibility run if advertised at release. Claude Code 2.1.268 is a documented readiness floor and remains untested against a local Claude executable. Verify signed-in account binding and Codex quota on authorized test profiles before release. Claude live quota and inferred window activation are outside MVP acceptance.
+M0 verified the Windows worker lifecycle on Orca 1.4.299 and checked the installed Codex protocol schemas. M1 ran the worker against a native Codex executable with a signed-out profile and checked identity changes with a fixture. M2 verified signed-in Codex usage on an approved Windows profile. M3 verified background readiness and reset observation with isolated Windows fixtures.
+
+Windows process fixtures verified detached descendant cleanup after cancellation, normal CLI exit and abrupt worker exit. The documented Orca floor of 1.4.248 needs a compatibility run if advertised at release. Claude Code signed-in readiness remains unverified against an approved account. Claude live quota and inferred window activation are outside MVP acceptance.

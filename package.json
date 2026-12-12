@@ -6,16 +6,20 @@
   "scripts": {
     "prepare": "vp config --hooks --no-agent",
     "dev": "vp run build && orca plugin dev watch dist --check --json",
-    "dev:build": "vp pack --watch",
-    "build": "vp pack",
+    "dev:build": "vp run build:launcher && vp pack --watch",
+    "build": "vp run build:launcher && vp pack",
+    "build:launcher": "node src/platform/process/build-launcher.mjs",
     "check": "vp run fallow && vp check",
     "fix": "vp check --fix",
-    "test:unit": "vp test",
+    "test:unit": "node src/platform/process/build-launcher.mjs --if-windows && vp test",
     "test:orca": "vp run build && orca plugin test dist --json",
     "check:orca": "vp run build && orca plugin check dist --json",
     "validate:orca": "vp run build && orca plugin validate dist --json",
     "types": "orca plugin types . --json",
     "fallow": "vpx fallow@3.48.0 --skip health"
+  },
+  "dependencies": {
+    "zod": "4.6.0"
   },
   "devDependencies": {
     "@types/node": "26.0.0",

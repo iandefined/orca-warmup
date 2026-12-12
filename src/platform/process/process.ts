@@ -3,6 +3,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { fileURLToPath } from "node:url";
+
+import { z } from "zod";
 
 type FailureReason = "launch" | "timeout" | "output-limit" | "protocol" | "canceled";
 
@@ -12,8 +15,10 @@ type ProcessOptions = {
   profile: { variable: "CODEX_HOME" | "CLAUDE_CONFIG_DIR"; directory: string } | null;
   signal: AbortSignal;
   timeoutMs: number;
+  captureStdout?: boolean;
   initialInput?: string;
   exchange?: (line: string, send: (data: string) => void) => boolean | void;
+  environment?: Readonly<Record<string, string>>;
 };
 
 export type ProcessResult =
@@ -23,6 +28,7 @@ export type ProcessResult =
 const maxOutputBytes = 1024 * 1024;
 const maxInputBytes = 128 * 1024;
 const terminateTimeoutMs = 1000;
+const launcherFailureCode = 2_147_483_646;
 
 const allowedEnvironment = [
   "ALLUSERSPROFILE",
@@ -55,9 +61,13 @@ const allowedEnvironment = [
   "WINDIR"
 ];
 
-function isFullPath(path: string): boolean {
-  return isAbsolute(path) && (process.platform !== "win32" || /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(path));
-}
+const absolutePath = z.string().refine(isAbsolute);
+const fullPath = process.platform === "win32" ? absolutePath.regex(/^(?:[a-z]:[\\/]|[\\/]{2})/i) : absolutePath;
+const launchOptions = z.object({
+  executable: process.platform === "win32" ? fullPath.refine((path) => path.toLowerCase().endsWith(".exe")) : fullPath,
+  profile: z.object({ directory: fullPath }).nullable(),
+  timeoutMs: z.number().positive().max(2_147_483_647)
+});
 
 function childEnvironment(profile: ProcessOptions["profile"]): NodeJS.ProcessEnv {
   const names = new Map(Object.keys(process.env).map((name) => [name.toUpperCase(), name]));
@@ -70,53 +80,30 @@ function childEnvironment(profile: ProcessOptions["profile"]): NodeJS.ProcessEnv
   return env;
 }
 
-function killDirectly(child: ChildProcess): void {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  try {
-    child.kill("SIGKILL");
-  } catch {
-    // The process can exit before termination reaches it.
-  }
-}
-
-async function terminate(child: ChildProcess, env: NodeJS.ProcessEnv): Promise<void> {
+async function terminate(child: ChildProcess): Promise<void> {
   if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
-  const systemRoot = env.SYSTEMROOT ?? env.WINDIR;
-  if (process.platform === "win32" && systemRoot && isFullPath(systemRoot)) {
+  await new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      child.removeListener("exit", done);
+      resolve();
+    };
+    const timer = setTimeout(done, terminateTimeoutMs);
+    child.once("exit", done);
     try {
-      const taskkill = spawn(join(systemRoot, "System32", "taskkill.exe"), ["/pid", String(child.pid), "/t", "/f"], {
-        cwd: systemRoot,
-        env: { SYSTEMROOT: systemRoot },
-        shell: false,
-        stdio: "ignore",
-        windowsHide: true
-      });
-      const terminated = await new Promise<boolean>((resolve) => {
-        const timer = setTimeout(() => {
-          killDirectly(taskkill);
-          taskkill.unref();
-          resolve(false);
-        }, terminateTimeoutMs);
-        taskkill.once("error", () => {
-          clearTimeout(timer);
-          resolve(false);
-        });
-        taskkill.once("close", (code) => {
-          clearTimeout(timer);
-          resolve(code === 0);
-        });
-      });
-      if (terminated) return;
+      if (!child.kill("SIGKILL")) done();
     } catch {
-      // Fall back to terminating the direct child if taskkill could not start.
+      done();
     }
-  }
-  killDirectly(child);
+  });
 }
 
 function runInDirectory(options: ProcessOptions, cwd: string): Promise<ProcessResult> {
-  const env = childEnvironment(options.profile);
-  const child = spawn(options.executable, options.args, { cwd, env, shell: false, windowsHide: true });
+  const env = { ...childEnvironment(options.profile), ...options.environment };
+  const windows = process.platform === "win32";
+  const executable = windows ? fileURLToPath(new URL("./warmup-launcher.exe", import.meta.url)) : options.executable;
+  const args = windows ? [String(process.pid), options.executable, ...options.args] : options.args;
+  const child = spawn(executable, args, { cwd, env, shell: false, windowsHide: true });
   return new Promise<ProcessResult>((resolve) => {
     const stdout: Buffer[] = [];
     const decoder = new StringDecoder("utf8");
@@ -136,7 +123,7 @@ function runInDirectory(options: ProcessOptions, cwd: string): Promise<ProcessRe
     const fail = (reason: FailureReason) => {
       if (failed) return;
       failed = true;
-      void terminate(child, env).then(() => {
+      void terminate(child).then(() => {
         child.stdin.destroy();
         child.stdout.destroy();
         child.stderr.destroy();
@@ -191,7 +178,7 @@ function runInDirectory(options: ProcessOptions, cwd: string): Promise<ProcessRe
     child.stderr.on("error", () => fail("protocol"));
     child.stdout.on("data", (chunk: Buffer) => {
       if (!readOutput(chunk)) return;
-      stdout.push(chunk);
+      if (options.captureStdout !== false) stdout.push(chunk);
       if (!exchanging) return;
 
       pendingLine += decoder.write(chunk);
@@ -206,7 +193,7 @@ function runInDirectory(options: ProcessOptions, cwd: string): Promise<ProcessRe
     child.stderr.on("data", readOutput);
     child.once("close", (code) => {
       if (failed) return;
-      if (code === null) {
+      if (code === null || (windows && code === launcherFailureCode)) {
         finish({ kind: "failed", reason: "launch" });
         return;
       }
@@ -222,18 +209,9 @@ function runInDirectory(options: ProcessOptions, cwd: string): Promise<ProcessRe
 
 export async function runProcess(options: ProcessOptions): Promise<ProcessResult> {
   if (options.signal.aborted) return { kind: "failed", reason: "canceled" };
-  if (
-    !isFullPath(options.executable) ||
-    (process.platform === "win32" && !options.executable.toLowerCase().endsWith(".exe")) ||
-    (options.profile && !isFullPath(options.profile.directory)) ||
-    !Number.isFinite(options.timeoutMs) ||
-    options.timeoutMs <= 0 ||
-    options.timeoutMs > 2_147_483_647
-  ) {
-    return { kind: "failed", reason: "launch" };
-  }
+  if (!launchOptions.safeParse(options).success) return { kind: "failed", reason: "launch" };
   const tempRoot = tmpdir();
-  if (!isFullPath(tempRoot)) return { kind: "failed", reason: "launch" };
+  if (!fullPath.safeParse(tempRoot).success) return { kind: "failed", reason: "launch" };
 
   let cwd: string;
   try {

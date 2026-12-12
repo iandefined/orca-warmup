@@ -1,24 +1,25 @@
 import { realpath, stat } from "node:fs/promises";
 import { win32 } from "node:path";
 
+import { z } from "zod";
+
 type ProfileSettingsLike = { directory: string; executable: string };
-type LocalProfile = { directory: string; executable: string };
+export type LocalProfile = { directory: string; executable: string };
 type ProfileResolution =
   | { kind: "resolved"; profile: LocalProfile }
   | { kind: "profile-unavailable" | "cli-missing" | "cli-unsupported" };
 
-function isLocalPath(path: string): boolean {
-  return /^[a-z]:[/\\]/i.test(path);
-}
+const localPath = z.string().regex(/^[a-z]:[/\\]/i);
+const executableNameSchema = z.string().regex(/^[\w.-]+$/);
 
 async function resolvePath(path: string, kind: "directory" | "file"): Promise<string | null> {
-  if (!isLocalPath(path)) {
+  if (!localPath.safeParse(path).success) {
     return null;
   }
 
   try {
     const resolved = await realpath(path);
-    if (!isLocalPath(resolved)) {
+    if (!localPath.safeParse(resolved).success) {
       return null;
     }
 
@@ -35,7 +36,7 @@ async function findExecutable(executableName: string, extraDirectories: readonly
 
   for (const entry of directories) {
     const directory = entry.trim().replace(/^"(.*)"$/, "$1");
-    if (isLocalPath(directory)) {
+    if (localPath.safeParse(directory).success) {
       const executable = await resolvePath(win32.join(directory, `${executableName}.exe`), "file");
       if (executable && win32.extname(executable).toLowerCase() === ".exe") {
         return executable;
@@ -51,7 +52,7 @@ export async function resolveProfile(
   settings: ProfileSettingsLike,
   options: { extraDirectories?: readonly string[] } = {}
 ): Promise<ProfileResolution> {
-  if (!/^[\w.-]+$/.test(executableName)) {
+  if (!executableNameSchema.safeParse(executableName).success) {
     return { kind: "cli-unsupported" };
   }
 
@@ -62,7 +63,7 @@ export async function resolveProfile(
 
   if (
     settings.executable &&
-    (!isLocalPath(settings.executable) || win32.extname(settings.executable).toLowerCase() !== ".exe")
+    (!localPath.safeParse(settings.executable).success || win32.extname(settings.executable).toLowerCase() !== ".exe")
   ) {
     return { kind: "cli-unsupported" };
   }
@@ -79,5 +80,3 @@ export async function resolveProfile(
 
   return { kind: "resolved", profile: { directory, executable } };
 }
-
-export type { LocalProfile, ProfileResolution };

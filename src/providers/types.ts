@@ -1,9 +1,9 @@
-export const providerIds = ["codex", "claude"] as const;
+import type { UsageReading } from "@/types/usage";
 
-export type ProviderId = (typeof providerIds)[number];
+export type ProviderId = "codex" | "claude";
 export type ProfileSettings = { directory: string; executable: string };
 
-export type ProbeResult =
+export type ProbeResult = (
   | {
       status:
         | "cli-missing"
@@ -15,6 +15,12 @@ export type ProbeResult =
         | "canceled";
       reason?: string;
     }
-  | { status: "ready"; directory: string; userId: string };
+  | { status: "ready"; directory: string; userId: string }
+) & { usage?: UsageReading };
 
-export type Provider = (profile: ProfileSettings, signal: AbortSignal) => Promise<ProbeResult>;
+export type AuthorizeUsage = (directory: string, userId: string) => boolean;
+export type Provider = (
+  profile: ProfileSettings,
+  signal: AbortSignal,
+  authorizeUsage?: AuthorizeUsage
+) => Promise<ProbeResult>;

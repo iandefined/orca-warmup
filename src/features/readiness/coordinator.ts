@@ -1,122 +1,117 @@
-import { randomUUID } from "node:crypto";
-
-import type { CheckInput, ReadinessSnapshot, ReadinessState, ReadinessStatus } from "@/contracts/readiness";
-import { type ProfileSettings, type Provider, type ProviderId, providerIds } from "@/providers/types";
+import type { ProfileSettings, Provider, ProviderId } from "@/providers/types";
+import type { CheckInput, ProviderState, ReadinessState, ReadinessStatus } from "@/types/readiness";
+import type { UsageReading } from "@/types/usage";
 
 import { type BindingStore, createCodexBinding } from "./codex-binding";
 
+type Trigger = "manual" | "automatic";
 type Check = {
-  controller: AbortController;
   signal: AbortSignal;
-  confirmationToken: string | undefined;
-  done: Promise<void>;
+  cancel: AbortController;
+  confirmationToken?: string;
+  done: Promise<ReadinessStatus | undefined>;
 };
+const usageFreshnessMs = 10 * 60 * 1000;
+
+function unchecked(enabled: boolean, setup = false): ProviderState {
+  return { status: enabled ? "not-checked" : "disabled", checkedAt: null, setup };
+}
 
 export type ReadinessHost = {
-  readProfiles(signal: AbortSignal): Promise<Record<ProviderId, ProfileSettings>>;
-  publish(snapshot: ReadinessSnapshot, signal: AbortSignal): void;
+  publish(state: ReadinessState, signal: AbortSignal): void;
   log(event: {
-    event: "readiness.check" | "settings.read";
+    event: "readiness.check";
     level: "info" | "warn" | "error";
     outcome: ReadinessStatus;
-    provider?: ProviderId;
-    durationMs?: number;
+    provider: ProviderId;
+    trigger: Trigger;
+    durationMs: number;
     reason?: string;
+    usage?: UsageReading["status"];
+    usageReason?: Extract<UsageReading, { status: "unknown" }>["reason"];
   }): void;
   codexBinding: BindingStore;
 };
 
 export type Readiness = ReturnType<typeof createReadiness>;
 
-export function createReadiness(host: ReadinessHost, providers: Record<ProviderId, Provider>) {
+export function createReadiness(
+  host: ReadinessHost,
+  providers: Record<ProviderId, Provider>,
+  profiles: Record<ProviderId, ProfileSettings>,
+  enabled: Record<ProviderId, boolean> = { codex: true, claude: true }
+) {
   const stop = new AbortController();
-  const session = randomUUID();
   const binding = createCodexBinding(host.codexBinding);
   const inFlight = new Map<ProviderId, Check>();
-  const profiles: Record<ProviderId, ProfileSettings | null> = { codex: null, claude: null };
   const state: ReadinessState = {
-    codex: { status: "not-configured", checkedAt: null },
-    claude: { status: "not-configured", checkedAt: null }
+    codex: unchecked(enabled.codex),
+    claude: unchecked(enabled.claude)
   };
-  let settingsRevision = 0;
-  let revision = 0;
-
-  function snapshot(): ReadinessSnapshot {
-    return { session, revision, providers: { ...state } };
-  }
+  let usageExpiry: ReturnType<typeof setTimeout> | undefined;
 
   function publish(): void {
-    if (!stop.signal.aborted) {
-      revision += 1;
-      host.publish(snapshot(), stop.signal);
-    }
+    if (!stop.signal.aborted) host.publish({ ...state }, stop.signal);
   }
 
-  function applyProfile(provider: ProviderId, profile: ProfileSettings | null): boolean {
-    if (
-      profile?.directory === profiles[provider]?.directory &&
-      profile?.executable === profiles[provider]?.executable &&
-      (profile || state[provider].status === "unavailable")
-    ) {
-      return false;
-    }
+  function setProviderState(provider: ProviderId, next: ProviderState): void {
+    state[provider] = next;
+    if (provider !== "codex") return;
+    clearTimeout(usageExpiry);
+    usageExpiry = undefined;
+    if (next.status !== "ready" || next.usage?.status !== "fresh") return;
 
-    profiles[provider] = profile;
-    inFlight.get(provider)?.controller.abort();
-    if (provider === "codex") {
-      binding.clear();
-    }
-    const status = profile === null ? "unavailable" : profile.directory ? "not-checked" : "not-configured";
-    state[provider] = { status, checkedAt: null };
-    return true;
-  }
-
-  async function refreshSettings(): Promise<void> {
-    const revision = ++settingsRevision;
-    let values: Record<ProviderId, ProfileSettings> | null;
-    try {
-      values = await host.readProfiles(stop.signal);
-    } catch {
-      if (stop.signal.aborted || revision !== settingsRevision) {
-        return;
-      }
-      values = null;
-      host.log({ event: "settings.read", level: "warn", outcome: "unavailable" });
-    }
-
-    if (stop.signal.aborted || revision !== settingsRevision) {
-      return;
-    }
-    const changes = providerIds.map((provider) => applyProfile(provider, values?.[provider] ?? null));
-    if (changes.includes(true)) {
-      publish();
+    const usage = next.usage;
+    const remaining = Math.min(usageFreshnessMs, usage.observedAt + usageFreshnessMs - Date.now());
+    const makeStale = () => {
+      state.codex = { ...next, usage: { ...usage, status: "stale" } };
+    };
+    if (remaining <= 0) makeStale();
+    else {
+      usageExpiry = setTimeout(() => {
+        if (state.codex === next && !stop.signal.aborted) {
+          makeStale();
+          publish();
+        }
+      }, remaining);
     }
   }
 
   async function finishCheck(
-    provider: ProviderId,
-    profile: ProfileSettings,
+    { provider, confirmationToken }: CheckInput,
     signal: AbortSignal,
-    confirmationToken?: string
-  ): Promise<void> {
+    trigger: Trigger,
+    disabled: AbortSignal
+  ): Promise<ReadinessStatus | undefined> {
     const startedAt = Date.now();
+    const profile = profiles[provider];
     let status: ReadinessStatus;
     let reason: string | undefined;
+    let usage: UsageReading | undefined;
     try {
       signal.throwIfAborted();
-      const result = await providers[provider](profile, signal);
+      const authorizeUsage =
+        provider === "codex"
+          ? await binding.usageAuthorization(profile.directory, confirmationToken, signal).catch(() => undefined)
+          : undefined;
+      signal.throwIfAborted();
+      const result = await providers[provider](profile, signal, authorizeUsage);
+      signal.throwIfAborted();
       if (result.status === "ready" && provider === "codex") {
         status = await binding.check(profile.directory, result.directory, result.userId, confirmationToken, signal);
+        if (status === "ready") usage = result.usage ?? { status: "unknown", reason: "unavailable" };
       } else {
         status = result.status;
         reason = result.status === "ready" ? undefined : result.reason;
+        if (result.usage?.status === "unknown") usage = result.usage;
       }
     } catch {
-      reason = signal.aborted ? "canceled" : "unexpected";
       status = "unavailable";
+      reason = signal.aborted ? "canceled" : "unexpected";
     }
     if (signal.aborted) {
       status = "canceled";
+      usage = undefined;
     }
 
     const checkedAt = Date.now();
@@ -124,90 +119,96 @@ export function createReadiness(host: ReadinessHost, providers: Record<ProviderI
       event: "readiness.check",
       level: reason === "unexpected" ? "error" : status === "unavailable" ? "warn" : "info",
       provider,
+      trigger,
       durationMs: checkedAt - startedAt,
       outcome: status,
-      reason
+      reason,
+      usage: usage?.status,
+      usageReason: usage?.status === "unknown" ? usage.reason : undefined
     });
 
-    if (!stop.signal.aborted && profiles[provider] === profile) {
-      if (provider === "codex" && status !== "profile-changed") {
-        binding.clear();
-      }
-      const token = binding.confirmationToken;
-      state[provider] =
-        status === "profile-changed"
-          ? token
-            ? { status, checkedAt, confirmationToken: token }
-            : { status: "unavailable", checkedAt }
-          : { status, checkedAt };
-      publish();
-    }
+    if (stop.signal.aborted || disabled.aborted) return;
+    if (provider === "codex" && status !== "profile-changed" && status !== "canceled") binding.clear();
+    const token = binding.confirmationToken;
+    const setup =
+      status === "ready" ||
+      status === "signed-in-unverified" ||
+      ((status === "unavailable" || status === "canceled") && state[provider].setup);
+    setProviderState(
+      provider,
+      status === "profile-changed"
+        ? token
+          ? { status, checkedAt, confirmationToken: token, setup: true }
+          : { status: "unavailable", checkedAt, setup: state[provider].setup }
+        : { status, checkedAt, setup, ...(usage ? { usage } : {}) }
+    );
+    publish();
+    return status;
   }
 
-  function check(provider: ProviderId, requestSignal: AbortSignal, confirmationToken?: string): Promise<void> {
-    const active = inFlight.get(provider);
-    if (active) {
-      if (active.signal.aborted || (confirmationToken && confirmationToken !== active.confirmationToken)) {
-        return active.done.then(async () => {
-          await waitForSettings();
-          await check(provider, requestSignal, confirmationToken);
-        });
-      }
-      return active.done;
-    }
-
-    const profile = profiles[provider];
+  function check(
+    input: CheckInput,
+    requestSignal: AbortSignal,
+    trigger: Trigger = "manual"
+  ): Promise<ReadinessStatus | undefined> {
+    const { provider, confirmationToken } = input;
     if (
-      !profile?.directory ||
       requestSignal.aborted ||
       stop.signal.aborted ||
-      (confirmationToken && confirmationToken !== binding.confirmationToken)
+      state[provider].status === "disabled" ||
+      (confirmationToken !== undefined && (provider !== "codex" || confirmationToken !== binding.confirmationToken))
     ) {
-      return Promise.resolve();
+      return Promise.resolve(undefined);
     }
 
-    const controller = new AbortController();
-    const signal = AbortSignal.any([stop.signal, requestSignal, controller.signal]);
-    state[provider] = { status: "checking", checkedAt: null };
+    const active = inFlight.get(provider);
+    if (active) {
+      return active.signal.aborted ||
+        (confirmationToken !== undefined && confirmationToken !== active.confirmationToken)
+        ? active.done.then(() => check(input, requestSignal, trigger))
+        : active.done;
+    }
+
+    const cancel = new AbortController();
+    const signal = AbortSignal.any([stop.signal, requestSignal, cancel.signal]);
+    setProviderState(provider, { status: "checking", checkedAt: null, setup: state[provider].setup });
     publish();
-    const done = finishCheck(provider, profile, signal, confirmationToken).finally(() => inFlight.delete(provider));
-    inFlight.set(provider, { controller, signal, confirmationToken, done });
+    const done = finishCheck(input, signal, trigger, cancel.signal).finally(() => inFlight.delete(provider));
+    inFlight.set(provider, { signal, cancel, confirmationToken, done });
     return done;
   }
 
-  let settingsReady = refreshSettings();
-
-  async function waitForSettings(): Promise<void> {
-    let pending: Promise<void>;
-    do {
-      pending = settingsReady;
-      await pending;
-    } while (pending !== settingsReady);
-  }
-
   return {
-    profileChanged(provider: ProviderId): void {
-      inFlight.get(provider)?.controller.abort();
-      settingsReady = refreshSettings();
+    check,
+    setEnabled(provider: ProviderId, enabled: boolean): boolean {
+      const previous = state[provider];
+      if (stop.signal.aborted || (previous.status !== "disabled") === enabled) return false;
+      if (!enabled) {
+        inFlight.get(provider)?.cancel.abort();
+        if (provider === "codex") binding.clear();
+      }
+      setProviderState(provider, unchecked(enabled, previous.setup));
+      publish();
+      return true;
     },
-    async read(): Promise<ReadinessSnapshot> {
-      await waitForSettings();
-      return snapshot();
+    async checkBoth(signal: AbortSignal = stop.signal, trigger: Trigger = "manual"): Promise<void> {
+      await Promise.all([
+        check({ provider: "codex" }, signal, trigger),
+        check({ provider: "claude" }, signal, trigger)
+      ]);
     },
-    async check(input: CheckInput, signal: AbortSignal): Promise<ReadinessSnapshot> {
-      await waitForSettings();
-      await check(input.provider, signal, input.confirmationToken);
-      return snapshot();
+    async confirmCodex(signal: AbortSignal): Promise<boolean> {
+      const token = binding.confirmationToken;
+      if (!token) return false;
+      return (await check({ provider: "codex", confirmationToken: token }, signal)) === "ready";
     },
-    async checkConfigured(signal: AbortSignal): Promise<boolean> {
-      await waitForSettings();
-      const configured = providerIds.filter((provider) => profiles[provider]?.directory);
-      await Promise.all(configured.map((provider) => check(provider, signal)));
-      return configured.length > 0;
+    read(): ReadinessState {
+      return { ...state };
     },
     async close(): Promise<void> {
       stop.abort();
-      await Promise.allSettled([settingsReady, ...Array.from(inFlight.values(), ({ done }) => done)]);
+      clearTimeout(usageExpiry);
+      await Promise.allSettled(Array.from(inFlight.values(), ({ done }) => done));
     }
   };
 }

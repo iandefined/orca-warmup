@@ -1,1 +1,1 @@
-export { checkClaudeReadiness } from "./provider.ts";
+export { canAccessClaude, checkClaudeReadiness } from "./provider.ts";
